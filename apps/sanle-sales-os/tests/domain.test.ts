@@ -1,0 +1,105 @@
+import { describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { approvalGate, applyEvent } from "../server/domain/cadence"
+import { DEFAULT_STEPS } from "../server/domain/cadence"
+import { addBusinessDays } from "../server/domain/dates"
+import { hasErrors, lintOutreach } from "../server/domain/outreach-lint"
+import { validateOrder } from "../server/domain/order-validation"
+import { priorityOf } from "../server/domain/priority"
+import { buildQuote, lookupLoading } from "../server/domain/quote"
+import { draftCopy } from "../server/domain/templates"
+import { openDb } from "../server/db/client"
+import { importBundleDir } from "../server/importers/bundle"
+import { normName } from "../server/importers/names"
+import { ensureSeed } from "../server/seed"
+import { contactPoints } from "../server/db/schema"
+
+const base = { status: "active" as const, currentStep: 1, nextDueDate: "2026-12-03", stopReason: null }
+
+describe("domain", () => {
+  test("business days skip weekends", () => {
+    expect(addBusinessDays("2026-12-04", 1)).toBe("2026-12-07")
+  })
+
+  test("reply stops the cadence", () => {
+    const result = applyEvent(base, DEFAULT_STEPS, { type: "reply", on: "2026-12-03" })
+    expect(result.next.status).toBe("stopped_reply")
+    expect(result.cancelOpenTasks).toBe(true)
+    expect(result.followUps).toContain("reply_sla")
+  })
+
+  test("sent schedules the next step", () => {
+    const result = applyEvent(base, DEFAULT_STEPS, { type: "sent", on: "2026-12-03" })
+    expect(result.next.currentStep).toBe(2)
+    expect(result.next.nextDueDate).toBe("2026-12-09")
+  })
+
+  test("copy rules block prices and allow the template", () => {
+    const bad = lintOutreach({ subject: "Offer", body: "FOB USD 120 per m2, lead time 15 days", channel: "email" })
+    expect(hasErrors(bad)).toBeGreaterThan(0)
+    const draft = draftCopy({ step: "S1", channel: "email", company: "Demo Harbor Boards（演示）", market: "your market", productRoute: "4/6mm 平板", signature: "Gavin\nSanle Group" })
+    expect(hasErrors(lintOutreach({ ...draft, channel: "email" }))).toBe(0)
+  })
+
+  test("loading table uses the weight-capped 40HQ figure", () => {
+    expect(lookupLoading(1220, 2440, 6, "mid", "20GP")).toMatchObject({ status: "ok", cell: { sheets: 892 } })
+    expect(lookupLoading(2440, 1220, 4, "high", "40HQ")).toMatchObject({ status: "ok", cell: { sheets: 1400 } })
+    expect(lookupLoading(1220, 3000, 6, "mid", "20GP").status).toBe("wrong_container")
+  })
+
+  test("quote stays empty until a cost is typed", () => {
+    const empty = buildQuote({
+      thicknessMm: 6, lengthMm: 1220, widthMm: 2440, density: "mid", containerType: "20GP", containers: 1, requestedSheets: null,
+      exwRmbPerSheet: null, fxRate: null, palletFlatRmb: null, palletVertRmb: null, singleContainerSurchargeRmb: null, hqSurchargeRmb: null,
+      freightUsdPerContainer: null, insuranceUsd: null, otherRmb: null, sellUsdPerM2: null, marginFloorPct: 10, incoterm: "FOB", fobConfirmed: false,
+    })
+    expect(empty.cost).toBeNull()
+    expect(empty.sheetsPerContainer).toBe(892)
+  })
+
+  test("order flags quantity, price and missing fields", () => {
+    const issues = validateOrder({
+      piNo: "PI-1", incoterm: "DDP", destPort: null, paymentTerms: "OA 30 天", containerType: "20GP", containers: 1, consignee: null, hsCode: "",
+      lines: [{ thickness: 6, length: 1220, width: 2440, density: "mid", qty: 5000, unitPrice: 10 }],
+      docs: { ciQty: 100 }, checklist: {}, fobConfirmed: false, quoteValidUntil: "2020-01-01", today: "2026-12-03",
+    })
+    expect(issues.some((i) => i.code === "fit")).toBe(true)
+    expect(issues.some((i) => i.code === "price_gate")).toBe(true)
+    expect(issues.some((i) => i.code === "port")).toBe(true)
+  })
+
+  test("isolated accounts rank last", () => {
+    const row = priorityOf({ tier: "X", score: null, light: "红", stage: "待开发", stockCheck: "pending", stats: null, points: [], activeEnrollment: false, year: 2026 })
+    expect(row.score).toBe(0)
+    expect(row.nextAction).toBe("排除")
+  })
+
+  test("unverified contact blocks approval", () => {
+    const gate = approvalGate({ point: { confidence: "unverified", isGeneric: false, deliveryStatus: "unknown", doNotContact: false, kind: "email" }, stockCheck: "clear", lintErrors: 0 })
+    expect(gate.blockers.some((b) => b.includes("未核实"))).toBe(true)
+  })
+
+  test("names ignore legal suffixes", () => {
+    expect(normName("HOMECENTERS PERUANOS S.A.")).toBe("HOMECENTERS PERUANOS")
+    expect(normName("BUILDEX S.A.C.")).toBe("BUILDEX")
+  })
+})
+
+describe("sample import", () => {
+  test("demo bundle has no real inboxes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sanle-"))
+    const { db } = openDb(join(dir, "t.db"))
+    ensureSeed(db)
+    const points = db.select().from(contactPoints).all()
+    expect(points.length).toBeGreaterThan(0)
+    for (const p of points) {
+      if (p.kind === "email") expect(p.value.endsWith("@example.com") || p.value.endsWith("@example.net")).toBe(true)
+    }
+    expect(db.query).toBeDefined
+    rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+void importBundleDir

@@ -1,0 +1,252 @@
+import { eq } from "drizzle-orm"
+import { Hono } from "hono"
+import { z } from "zod"
+import {
+  addCompetitor,
+  addContactPoint,
+  approveTask,
+  auditsFor,
+  completeTask,
+  copyTask,
+  enroll,
+  HttpError,
+  markSent,
+  patchAccount,
+  patchTask,
+  previewQuote,
+  saveDeal,
+  saveOrder,
+  saveQuote,
+  stopEnrollment,
+} from "./actions"
+import type { Db } from "./db/client"
+import { lookupLoading } from "./domain/quote"
+import { deals, markets, orders, quotes, savedViews, settings } from "./db/schema"
+import { accountCards, accountDetail, dashboard, marketOverview, meta, orderWithIssues, qualityReport, todayQueue, type Origin } from "./queries"
+
+const quoteInput = z.object({
+  thicknessMm: z.number().nullable(),
+  lengthMm: z.number().nullable(),
+  widthMm: z.number().nullable(),
+  density: z.enum(["mid", "high"]),
+  containerType: z.enum(["20GP", "40HQ"]),
+  containers: z.number().nullable(),
+  requestedSheets: z.number().nullable(),
+  exwRmbPerSheet: z.number().nullable(),
+  fxRate: z.number().nullable(),
+  palletFlatRmb: z.number().nullable(),
+  palletVertRmb: z.number().nullable(),
+  singleContainerSurchargeRmb: z.number().nullable(),
+  hqSurchargeRmb: z.number().nullable(),
+  freightUsdPerContainer: z.number().nullable(),
+  insuranceUsd: z.number().nullable(),
+  otherRmb: z.number().nullable(),
+  sellUsdPerM2: z.number().nullable(),
+  marginFloorPct: z.number().nullable(),
+  incoterm: z.string(),
+  fobConfirmed: z.boolean(),
+})
+
+const orderInput = z.object({
+  id: z.string().optional(),
+  accountId: z.string(),
+  dealId: z.string().nullable().optional(),
+  piNo: z.string(),
+  status: z.enum(["draft", "checking", "confirmed"]).optional(),
+  incoterm: z.string().nullable(),
+  destPort: z.string().nullable(),
+  paymentTerms: z.string().nullable(),
+  containerType: z.enum(["20GP", "40HQ"]).nullable(),
+  containers: z.number().nullable(),
+  consignee: z.string().nullable(),
+  hsCode: z.string().nullable(),
+  lines: z.array(z.object({
+    thickness: z.number().nullable(),
+    length: z.number().nullable(),
+    width: z.number().nullable(),
+    density: z.enum(["mid", "high"]),
+    qty: z.number().nullable(),
+    unitPrice: z.number().nullable(),
+  })),
+  docs: z.object({
+    ciQty: z.number().nullable().optional(),
+    plQty: z.number().nullable().optional(),
+    blQty: z.number().nullable().optional(),
+    plNw: z.number().nullable().optional(),
+  }),
+  checklist: z.record(z.string(), z.boolean()),
+  fobConfirmed: z.boolean(),
+  quoteValidUntil: z.string().nullable(),
+})
+
+function originOf(value: string | undefined): Origin {
+  return value === "real" ? "real" : "sample"
+}
+
+async function body<T>(c: { req: { json: () => Promise<unknown> } }, schema: z.ZodType<T>): Promise<T> {
+  const parsed = schema.safeParse(await c.req.json())
+  if (!parsed.success) throw new HttpError("输入不正确", 400, { issues: parsed.error.issues })
+  return parsed.data
+}
+
+export function createApp(db: Db) {
+  const app = new Hono()
+  app.onError((err, c) => {
+    if (err instanceof HttpError) return c.json({ error: err.message, ...(err.extra as object) }, err.status as 400)
+    console.error(err)
+    return c.json({ error: "服务器错误" }, 500)
+  })
+
+  app.get("/api/health", (c) => c.json({ ok: true }))
+  app.get("/api/meta", (c) => c.json(meta(db, originOf(c.req.query("origin")))))
+  app.get("/api/today", (c) => c.json(todayQueue(db, originOf(c.req.query("origin")))))
+  app.get("/api/dashboard", (c) => c.json(dashboard(db, originOf(c.req.query("origin")))))
+  app.get("/api/accounts", (c) => {
+    let rows = accountCards(db, originOf(c.req.query("origin")))
+    const q = (c.req.query("q") ?? "").trim().toLowerCase()
+    const market = c.req.query("market")
+    const tier = c.req.query("tier")
+    const stage = c.req.query("stage")
+    const light = c.req.query("light")
+    const action = c.req.query("action")
+    if (market) rows = rows.filter((r) => r.marketCode === market)
+    if (tier) rows = rows.filter((r) => r.tier === tier)
+    if (stage) rows = rows.filter((r) => r.stage === stage)
+    if (light) rows = rows.filter((r) => r.light === light)
+    if (action) rows = rows.filter((r) => r.priority.nextAction === action)
+    if (q) rows = rows.filter((r) => `${r.name} ${r.city ?? ""} ${r.productRoute}`.toLowerCase().includes(q))
+    return c.json(rows)
+  })
+  app.get("/api/accounts/:id", (c) => {
+    const row = accountDetail(db, c.req.param("id"))
+    if (!row) return c.json({ error: "找不到客户" }, 404)
+    return c.json(row)
+  })
+  app.patch("/api/accounts/:id", async (c) => {
+    const patch = await body(c, z.object({
+      stage: z.enum(["待开发", "已触达", "需求确认", "报价中", "样品测试", "已成交", "暂缓", "存量复盘"]).optional(),
+      ownerId: z.string().nullable().optional(),
+      stockCheck: z.enum(["pending", "clear", "existing"]).optional(),
+      notes: z.string().optional(),
+      tags: z.array(z.string()).optional(),
+    }))
+    return c.json(patchAccount(db, c.req.param("id"), patch))
+  })
+  app.post("/api/accounts/:id/contacts", async (c) => {
+    const input = await body(c, z.object({
+      kind: z.enum(["email", "phone", "whatsapp", "web"]),
+      value: z.string(),
+      confidence: z.enum(["verified", "probable", "unverified"]),
+      note: z.string().optional(),
+    }))
+    return c.json(addContactPoint(db, c.req.param("id"), input))
+  })
+  app.post("/api/accounts/:id/enroll", (c) => c.json(enroll(db, c.req.param("id"))))
+  app.patch("/api/tasks/:id", async (c) => {
+    const patch = await body(c, z.object({ subject: z.string().optional(), body: z.string().optional(), checklist: z.record(z.string(), z.boolean()).optional() }))
+    return c.json(patchTask(db, c.req.param("id"), patch))
+  })
+  app.post("/api/tasks/:id/approve", async (c) => {
+    const input = await body(c, z.object({ overrideUnverified: z.boolean().optional() }))
+    return c.json(approveTask(db, c.req.param("id"), input.overrideUnverified))
+  })
+  app.post("/api/tasks/:id/copy", (c) => c.json(copyTask(db, c.req.param("id"))))
+  app.post("/api/tasks/:id/sent", (c) => c.json(markSent(db, c.req.param("id"))))
+  app.post("/api/tasks/:id/stop", async (c) => {
+    const input = await body(c, z.object({ type: z.enum(["reply", "unsubscribe", "bounce", "manual"]) }))
+    return c.json(stopEnrollment(db, c.req.param("id"), input.type))
+  })
+  app.post("/api/tasks/:id/done", (c) => c.json(completeTask(db, c.req.param("id"))))
+  app.get("/api/pipeline", (c) => {
+    const cards = new Map(accountCards(db, originOf(c.req.query("origin"))).map((a) => [a.id, a]))
+    const rows = db.select().from(deals).all().filter((d) => cards.has(d.accountId))
+    return c.json(rows.map((d) => ({ ...d, accountName: cards.get(d.accountId)?.name ?? "", tier: cards.get(d.accountId)?.tier })))
+  })
+  app.post("/api/deals", async (c) => {
+    const input = await body(c, z.object({
+      id: z.string().optional(),
+      accountId: z.string(),
+      title: z.string(),
+      stage: z.enum(["询盘确认", "报价中", "样品", "PI确认", "定金到账", "生产发运", "已收款", "丢单"]).optional(),
+      spec: z.string().optional(),
+      containers: z.number().nullable().optional(),
+      incoterm: z.string().nullable().optional(),
+      destPort: z.string().nullable().optional(),
+      fobConfirmed: z.boolean().optional(),
+      note: z.string().optional(),
+      nextStepDate: z.string().nullable().optional(),
+    }))
+    return c.json(saveDeal(db, input))
+  })
+  app.post("/api/quotes/preview", async (c) => {
+    const input = await body(c, z.object({ marketCode: z.string(), inputs: quoteInput }))
+    return c.json(previewQuote(db, input.inputs, input.marketCode))
+  })
+  app.post("/api/quotes", async (c) => {
+    const input = await body(c, z.object({
+      accountId: z.string(),
+      dealId: z.string().nullable().optional(),
+      inputs: quoteInput,
+      note: z.string().optional(),
+      validUntil: z.string().nullable().optional(),
+    }))
+    return c.json(saveQuote(db, input))
+  })
+  app.get("/api/quotes", (c) => {
+    const id = c.req.query("accountId")
+    const ids = new Set(accountCards(db, originOf(c.req.query("origin"))).map((a) => a.id))
+    return c.json(db.select().from(quotes).all().filter((q) => ids.has(q.accountId) && (!id || q.accountId === id)))
+  })
+  app.get("/api/orders", (c) => {
+    const cards = new Map(accountCards(db, originOf(c.req.query("origin"))).map((a) => [a.id, a.name]))
+    const rows = db.select().from(orders).all().filter((o) => cards.has(o.accountId))
+    return c.json(rows.map((o) => ({ ...orderWithIssues(db, o.id), accountName: cards.get(o.accountId) })))
+  })
+  app.get("/api/orders/:id", (c) => {
+    const row = orderWithIssues(db, c.req.param("id"))
+    if (!row) return c.json({ error: "找不到订单" }, 404)
+    return c.json({ ...row, audit: auditsFor(db, "order", row.order.id) })
+  })
+  app.post("/api/orders", async (c) => c.json(saveOrder(db, await body(c, orderInput))))
+  app.get("/api/markets", (c) => {
+    const cards = accountCards(db, originOf(c.req.query("origin")))
+    return c.json(db.select().from(markets).all().map((m) => ({ ...m, accounts: cards.filter((a) => a.marketCode === m.code).length })))
+  })
+  app.get("/api/markets/:code", (c) => c.json(marketOverview(db, c.req.param("code"), originOf(c.req.query("origin")))))
+  app.get("/api/quality", (c) => c.json(qualityReport(db, originOf(c.req.query("origin")))))
+  app.get("/api/loading", (c) => {
+    const thickness = Number(c.req.query("thickness"))
+    const length = Number(c.req.query("length") ?? 1220)
+    const width = Number(c.req.query("width") ?? 2440)
+    const density = c.req.query("density") === "high" ? "high" : "mid"
+    const container = c.req.query("container") === "40HQ" ? "40HQ" : "20GP"
+    return c.json(lookupLoading(length, width, thickness, density, container))
+  })
+  app.post("/api/competitors", async (c) => {
+    const input = await body(c, z.object({
+      marketCode: z.string(),
+      spec: z.string(),
+      competitor: z.string(),
+      priceUsdPerM2: z.number(),
+      incoterm: z.string(),
+      source: z.string(),
+      observedAt: z.string().nullable().optional(),
+    }))
+    return c.json(addCompetitor(db, { ...input, dataOrigin: originOf(c.req.query("origin")) }))
+  })
+  app.get("/api/views", (c) => c.json(db.select().from(savedViews).all()))
+  app.post("/api/views", async (c) => {
+    const input = await body(c, z.object({ name: z.string(), page: z.string(), filters: z.record(z.string(), z.string()) }))
+    return c.json(db.insert(savedViews).values(input).returning().get())
+  })
+  app.delete("/api/views/:id", (c) => {
+    db.delete(savedViews).where(eq(savedViews.id, c.req.param("id"))).run()
+    return c.json({ ok: true })
+  })
+  app.patch("/api/settings", async (c) => {
+    const input = await body(c, z.object({ key: z.enum(["marginFloorPct", "replySlaDays", "signature"]), value: z.union([z.string(), z.number()]) }))
+    db.update(settings).set({ value: input.value }).where(eq(settings.key, input.key)).run()
+    return c.json({ ok: true })
+  })
+  return app
+}

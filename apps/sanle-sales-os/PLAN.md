@@ -1,0 +1,114 @@
+# 三乐销售作战台 (Sanle Sales OS) — PLAN
+
+> 目标一句话：用一套本地优先、中文优先、可视化的销售跟进系统，替换 Kimi 做的「三乐外贸业务台」网页，让销售/运营（Gavin）能 **先联系对的人 → 按节奏跟进 → 安全报价 → 低错率落单**，并可随时导入新国家的客户数据（先从秘鲁开始）。
+
+## 1. 为什么重做（旧系统缺什么）
+
+来自 `sanle-followup-review.md` 与 UX 走查：
+
+- 草稿全是 S1，没有 S2/S3 节奏；`下次日期`、`最近联系`、`阶段` 全靠手填 8 个字段 → 本周待办永远是 0。
+- 回复 / 退订 / 硬退信只是手动按钮，不会自动停掉后续步骤。
+- 同样 3 个审批阻断在每封草稿上重复，没有批量清单；86 个客户 0 个负责人。
+- 没有逾期 / SLA / 提醒；客户池不按价值排序；订单草稿存在浏览器本地，易丢。
+- 没有 WhatsApp 步骤；没有报价与装柜辅助；没有校验规则和审计。
+
+## 2. 用户与 MVP 边界
+
+**单一用户先行**：Gavin（运营/销售），本机运行，SQLite 本地存储，**不自动发送任何消息**（只有复制 / mailto / 导出）。
+
+### MVP（本 PR 交付）
+
+| # | 结果 | 要点 |
+|---|---|---|
+| 1 | **客户与联系人注册表 + “先联系谁”排序** | 国家无关的数据模型；联系点（邮箱/电话/WhatsApp）逐条标 `已核实 / 较可能 / 未核实`、来源 URL、证据等级、退信/退订状态；去重；国家/市场/标签；可解释的优先级分 |
+| 2 | **外联节奏引擎** | S1/S2/S3 三步（邮件 + WhatsApp 仅复制）；自动算下次日期（跳过周末）；回复/退订/退信自动停；`今日工作` 队列（逾期 / 今日 / 待审批 / 待回复 SLA）；负责人分配；**人工审批闸门**；文案规则检查（无价格/FOB/账期、去 AI 味、短、不超过 4 问） |
+| 3 | **报价工作台** | 从 KB 读规格与装柜表（20'GP / 40'HQ，限重 28t）；成本/毛利计算器（所有成本均为用户输入，空值=待输入）；客户历史报价；决策提示（毛利底线、MOQ/单柜加价、Incoterm 风险、竞品区间=用户录入）；所有假设带「假设」标签；FOB 未确认则禁止标记“已报价” |
+| 4 | **订单/PI 跟进** | 商机阶段看板；PI 清单（规格/数量/港口/付款/单证）；校验规则（厚度/尺寸/数量 vs 柜型、缺字段、三单一致、Incoterm/付款风险）；**所有变更写审计日志** |
+| 5 | **客户管理与可视化** | 管道看板（拖拽改阶段）；国家/分层仪表盘；客户时间线；漏斗与节奏健康度图；世界地图 + 国家市场概览（卸货港分布、分层结构）；筛选 + 已保存视图 |
+| 6 | **数据导入** | `bun run import` 把秘鲁 5 个 xlsx + dd_results.json + cleaned_records.csv 规整进 SQLite；国别适配器 + 通用“标准包”(CSV) 导入，可重复运行（upsert，不覆盖人工字段）；产出数据质量报告 |
+
+### 明确不做（Deferred）
+
+- 自动发送邮件 / WhatsApp、邮箱收信解析（回复靠人工“登记回复”）。
+- 西班牙语/法语文案库（MVP 只有英文模板 + 中文策略说明；文案规则检查已语言无关）。
+- 多用户登录与权限、团队协作评论、移动端 App / 微信推送（仅响应式布局 + 复制摘要）。
+- 实时海关数据抓取、SMTP/WhatsApp 探测、CRM 外部同步（旧 `crm.py` 不可用，改为内部查重状态字段）。
+- 自动生成 PI/CI/PL 的 Excel（本期只校验与导出文字清单）。
+- 价格推荐：**永不编造价格**；只做用户输入成本的算术与提示。
+
+## 3. 技术栈（一行理由）
+
+| 层 | 选择 | 理由 |
+|---|---|---|
+| 脚手架 | `bunx create-vite` (react-ts) + `bunx shadcn@latest init -t vite` | 官方脚手架；shadcn 默认 nova 极简预设 |
+| 运行时/包管理 | Bun；每个 app 自带 `bunfig.toml`（`minimumReleaseAge = 259200`，安装前创建） | 仓库规则 |
+| 前端 | React 19 + Vite + Tailwind v4 + shadcn/ui + Recharts(shadcn chart) + react-router | 成熟、可视化组件现成 |
+| 后端 | Bun + Hono（`bun --watch`），Vite 代理 `/api` | 一条命令起双进程；类型化 RPC，无框架黑盒 |
+| 存储 | `bun:sqlite` + Drizzle ORM（迁移文件入库，启动自动迁移） | 本地优先、类型安全、零外部服务 |
+| 校验 | zod | 接口入参与导入 schema |
+| xlsx 读取 | exceljs | 稳定、纯 JS |
+| 地图 | d3-geo + topojson-client + world-atlas | 不依赖地图服务，可离线 |
+| 测试 | `bun test`（只测关键逻辑：装柜计算、节奏引擎、文案检查、订单校验、导入归一化） | 规划规则：只测关键逻辑 |
+
+目录（按领域组织）：
+
+```
+apps/sanle-sales-os/
+  bunfig.toml  PLAN.md  README.md  .gitignore (data/ 忽略真实数据)
+  server/            Hono API、db(schema/migrations)、领域逻辑
+    db/ schema.ts migrate.ts client.ts
+    domain/ cadence.ts outreach-lint.ts priority.ts quote.ts order-validation.ts audit.ts
+    importers/ pe-2026-12.ts bundle.ts normalize.ts cli.ts
+    routes/ ...
+  sample-data/       合成演示数据（标准包 CSV；可入库）
+  data/              gitignored：raw/<country>/ 真实文件、*.db
+  src/               React 前端（features/today, accounts, outreach, pipeline, quotes, orders, markets, data）
+  tests/
+```
+
+## 4. 数据模型（国家无关）
+
+- `markets(code, name_zh, name_en, region, priority, status)`：新增国家只需一行 + 一次导入。
+- `accounts`：market_code、name、name_norm、legal_id/legal_id_type（RUC 等）、entity_type、product_route、tier(A/B/C/X)、rating_raw、tier_legacy、score、score_components(JSON)、light(绿/黄/红)、stage、owner_id、stock_check(内部查重状态)、flags、data_origin(real/sample)。
+- `contacts`（人或部门）+ `contact_points`（email/phone/whatsapp/web）：confidence(`verified|probable|unverified`)、evidence_level(官网/目录/第三方/自述)、is_generic(公共邮箱)、source_id、delivery_status(`unknown|ok|bounced|unsubscribed|invalid`)、dedupe_key。
+- `sources(url,name,tier A/B/C,supports,limits,checked_at)`。
+- `trade_records`：海关/提单明细（去重标记、产品大类、异常提示、卸货港、来源国）。
+- `cadences` / `cadence_steps` / `enrollments` / `outreach_tasks`（草稿→审批→已复制→手动已发）。
+- `interactions`（时间线）、`deals`(阶段)、`quotes`(+`quote_lines`、输入/输出 JSON、假设列表)、`orders`(+`order_checklist`)、`competitor_prices`（仅用户录入）。
+- `audit_log(ts, actor, entity, action, before, after)`、`saved_views`、`settings`、`import_runs`、`data_quality_issues`。
+
+### 分层规则（来自上传数据的实际口径）
+
+v5 评分（满分 100：产品匹配 30 + 样本规模 25 + 近期 15 + 持续 10 + 中国货源 10 + 渠道适配 10）→ `S≥75 / A≥65 / B≥50 / C≥35`，`X`=竞品/物流/非目标货描（隔离，不进开发队列）。应用分层：**A = S+A 级；B；C；X = 隔离**；MFB(相邻品类)通过 `product_route` 标注。旧版 “A优先4/B跟进8/C观察5/竞争3/剔除11” 保存在 `tier_legacy`，两套口径不一致处写入数据质量报告。
+
+### 联系人置信度（来自“联系方式交叉核验”）
+
+- **已核实 Verified**：官网/官方文件直接支持的公司公共入口（电话/邮箱），或本人/公司确认。
+- **较可能 Probable**：公开项目联络邮箱、第三方目录的商业管理线索、高可信线索未投递验证。
+- **未核实 Unverified**：第三方名录、历史目录、关联主体、格式异常或被“剔除/降级”的联系方式（保留但禁止发信，需人工升级）。
+- 全部为“公共入口 ≠ 采购直邮”；系统不提供“已核采购决策人”级别（0 家），只在备注中标注。
+
+## 5. 任务清单（垂直切片）
+
+1. 脚手架 + shadcn + Bun/Hono/Drizzle 骨架，一条命令起双进程。
+2. 数据模型 + 迁移 + 导入器（秘鲁适配器、标准包导入、数据质量报告）+ 合成样例数据；对真实上传跑一遍并汇总。
+3. 领域逻辑（节奏、文案规则、优先级、装柜/报价、订单校验、审计）+ 测试。
+4. UI：今日工作 → 客户列表/详情 → 外联节奏与审批 → 看板 → 报价台 → 订单 → 市场总览 → 数据导入页。
+5. 验证：`bun test`、截图、屏幕录制（仅合成数据，无真实邮箱/电话）。
+
+## 6. 默认假设（Open Assumptions，已按默认执行，需 Gavin 确认）
+
+1. KB 里的规格/装柜表为权威；价格表为空，**系统不内置任何售价**。KB 的附加费（单柜 +RMB1000、40HQ +RMB800、托盘 150/300 元、汇率 6.7）作为**可编辑默认值并标“KB口径·待确认”**，托盘费是否售价/押金仍待工厂确认。
+2. 毛利底线默认 10%（仅为占位假设，界面标“假设”），需 Gavin 改成真实底线。
+3. 节奏默认：S1 第 0 天邮件；S2 +4 个工作日（有 WhatsApp 联系点则为 WhatsApp 复制稿，否则邮件跟进）；S3 +7 个工作日邮件收尾；回复 SLA 24 小时；待审批超过 1 个工作日算逾期。均可在设置里改。
+4. 真实数据只存在 `data/`（gitignored）；仓库只含合成样例（`example.com` 邮箱、虚构公司名）。截图/PR 不含真实邮箱电话。
+5. 默认负责人：Gavin；其余人员在设置中增加；无登录。
+6. 文案默认英文；秘鲁客户若需西语，后续加西语模板（MVP 的规则检查已通用）。
+7. 签名里的 WhatsApp/网址不入库，由 `设置 → 签名` 填写（默认占位）。
+8. 旧版 Excel 里 “三乐存量=本文件未识别” **不等于**内部无成交：所有账户默认 `内部查重=待查`，审批前必须勾选。
+9. 两套秘鲁分层（旧 A4/B8/C5 vs v5 S/A/B/C）以 v5 为准，旧值保留；冲突在数据质量页展示。
+10. 世界地图仅用于展示国家级概览；城市级地图延后。
+
+## 7. 再评估点
+
+第一条端到端切片（导入 → 今日工作 → 审批 → 手动已发 → 下次日期）跑通后，再回看是否需要邮箱收信解析、西语模板和多用户。

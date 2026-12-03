@@ -1,0 +1,17 @@
+# 三乐销售作战台
+
+给三乐出口销售用的本地跟进台：客户分层、三步节奏、报价试算、订单校验。界面是中文。不会自动发信，也不会自带价格。
+
+```bash
+bun install
+bun run dev
+```
+
+打开后默认是演示数据（邮箱都是 example.com）。导入本地客户文件：
+
+```bash
+bun run import -- peru <上传目录>
+bun run import -- bundle <含 market.json 的目录>
+```
+
+真实数据写在 `data/`，这个目录不进 git。
