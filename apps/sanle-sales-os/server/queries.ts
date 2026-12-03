@@ -1,5 +1,8 @@
 import { eq } from "drizzle-orm"
 import type { Db } from "./db/client"
+import { buildHooks, chinaPrices, normalizeShipment, researchBrief, type Shipment } from "./domain/account-intel"
+import { suggestChannel } from "./domain/cadence"
+import { hasErrors, lintOutreach } from "./domain/outreach-lint"
 import { todayStr } from "./domain/dates"
 import { priorityOf } from "./domain/priority"
 import { validateOrder, type OrderDraft } from "./domain/order-validation"
@@ -125,11 +128,52 @@ export function accountDetail(db: Db, id: string) {
     orders: orderRows,
     tradeYears: [...byYear.entries()].map(([year, usd]) => ({ year, usd })).sort((a, b) => a.year.localeCompare(b.year)),
     recentTrades: trades.filter((t) => t.isTarget).slice(0, 6).map((t) => ({ date: t.date, origin: t.origin, usd: t.amountUsd, port: t.dischargePort, category: t.category })),
+    research: researchBrief({ name: row.name, shipments: trades.map(asShipment), today: todayStr() }),
+    hooks: buildHooks({ productRoute: row.productRoute, shipments: trades.map(asShipment), today: todayStr() }),
+    chinaPrices: chinaPrices(trades.map(asShipment)),
   }
 }
 
+function asShipment(row: {
+  date: string | null
+  exporter: string | null
+  origin: string | null
+  description: string | null
+  category: string | null
+  qty: number | null
+  unit: string | null
+  amountUsd: number | null
+  unitPriceUsd: number | null
+  tradeTerm: string | null
+  thicknessMm: number | null
+  lengthMm: number | null
+  widthMm: number | null
+  isTarget: boolean
+  anomaly: string | null
+  dischargePort: string | null
+}): Shipment {
+  return normalizeShipment({
+    date: row.date,
+    exporter: row.exporter,
+    origin: row.origin,
+    description: row.description,
+    category: row.category,
+    qty: row.qty,
+    unit: row.unit,
+    amountUsd: row.amountUsd,
+    unitPriceUsd: row.unitPriceUsd,
+    tradeTerm: row.tradeTerm,
+    thicknessMm: row.thicknessMm,
+    lengthMm: row.lengthMm,
+    widthMm: row.widthMm,
+    isTarget: row.isTarget,
+    anomaly: row.anomaly,
+    dischargePort: row.dischargePort,
+  })
+}
+
 export function todayQueue(db: Db, origin: Origin) {
-  const { acc, taskRows } = readModel(db, origin)
+  const { acc, taskRows, points, trades } = readModel(db, origin)
   const byId = new Map(acc.map((a) => [a.id, a]))
   const today = todayStr()
   const items = taskRows
@@ -137,7 +181,27 @@ export function todayQueue(db: Db, origin: Origin) {
     .map((t) => {
       const account = byId.get(t.accountId)
       const bucket = t.dueDate < today ? "overdue" : t.dueDate === today ? "today" : "later"
-      return { ...t, accountName: account?.name ?? "", tier: account?.tier ?? "C", marketCode: account?.marketCode ?? "", bucket }
+      const mine = points.filter((p) => p.accountId === t.accountId)
+      const point = mine.find((p) => p.id === t.contactPointId)
+      const advice = t.type === "outreach"
+        ? suggestChannel({ channel: t.channel === "whatsapp" ? "whatsapp" : "email", label: t.label ?? "" }, mine)
+        : { channel: null, reason: t.type === "channel_check" ? "S1 已发出仍无回复。先打电话或用 WhatsApp 核对是否收到，这一步不发信。" : "" }
+      const shipments = trades.filter((row) => row.accountId === t.accountId).map(asShipment)
+      const hook = buildHooks({ productRoute: account?.productRoute ?? "", shipments, today }).find((item) => item.confidence !== "存疑")
+      const lint = t.type === "outreach" ? lintOutreach({ subject: t.subject, body: t.body ?? "", channel: t.channel === "whatsapp" ? "whatsapp" : "email" }) : []
+      const noReply = t.type === "channel_check" || (t.label != null && t.label !== "S1")
+      return {
+        ...t,
+        accountName: account?.name ?? "",
+        tier: account?.tier ?? "C",
+        marketCode: account?.marketCode ?? "",
+        bucket,
+        confidence: point?.confidence ?? null,
+        channelReason: advice.reason,
+        hookTitle: hook?.title ?? null,
+        priceClear: hasErrors(lint) === 0,
+        noReply,
+      }
     })
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
   return {

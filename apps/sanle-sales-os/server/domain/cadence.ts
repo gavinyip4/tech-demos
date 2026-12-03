@@ -64,7 +64,7 @@ export type EnrollmentState = {
 export type EventResult = {
   next: EnrollmentState
   cancelOpenTasks: boolean
-  followUps: ("reply_sla" | "find_contact")[]
+  followUps: ("reply_sla" | "find_contact" | "channel_check")[]
   accountStage?: "已触达" | "需求确认"
   markPoint?: "unsubscribed" | "bounced"
 }
@@ -96,7 +96,7 @@ export function applyEvent(state: EnrollmentState, steps: StepDef[], ev: Cadence
           stopReason: null,
         },
         cancelOpenTasks: false,
-        followUps: [],
+        followUps: state.currentStep === 1 ? ["channel_check"] : [],
         accountStage: "已触达",
       }
     }
@@ -133,8 +133,21 @@ export function approvalGate(g: GateInput): { blockers: string[]; warnings: stri
   if (g.stockCheck === "pending") blockers.push("内部查重（CRM/历史触达/存量）尚未完成")
   if (g.stockCheck === "existing") blockers.push("已是存量客户：改走客户经理跟进，不发开发信")
   if (g.lintErrors > 0) blockers.push(`文案规则检查有 ${g.lintErrors} 个错误`)
-  if (g.point.confidence === "unverified" && !g.overrideUnverified) blockers.push("联系点“未核实”：需先核实或人工明确放行")
+  if (g.point.confidence !== "verified" && g.point.confidence !== "probable") blockers.push("联系点不是已核实或较可能，不能批准")
   if (g.point.isGeneric) warnings.push("公共邮箱/总机：正文需请求转给采购，不要称呼个人")
   if (g.point.confidence === "probable") warnings.push("联系点为“较可能”：未投递验证，发出后留意退信")
   return { blockers, warnings }
+}
+
+/** 这一步该走邮件还是 WhatsApp 复制稿。没有合格联系点时不建议发出。 */
+export function suggestChannel(step: Pick<StepDef, "channel" | "label">, points: PointLike[]): { channel: "email" | "whatsapp" | null; reason: string } {
+  const email = bestPoint(points, "email")
+  const wa = bestPoint(points, "whatsapp")
+  const ok = (point?: PointLike) => !!point && (point.confidence === "verified" || point.confidence === "probable")
+  const wantsWa = step.channel === "whatsapp" || step.channel === "prefer_whatsapp" || step.label === "S2"
+  if (wantsWa && ok(wa)) return { channel: "whatsapp", reason: "有已核实或较可能的 WhatsApp。这一步只复制稿，不发第二封邮件。" }
+  if (wantsWa && ok(email)) return { channel: "email", reason: "没有可用 WhatsApp。S2 仍走邮件，发出前先打电话核对是否收到。" }
+  if (ok(email)) return { channel: "email", reason: "有已核实或较可能的邮箱，建议走邮件。" }
+  if (ok(wa)) return { channel: "whatsapp", reason: "没有合格邮箱，只有 WhatsApp。只复制，不自动发。" }
+  return { channel: null, reason: "没有已核实或较可能的联系点，先补联系人，不能批准。" }
 }

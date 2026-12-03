@@ -52,6 +52,12 @@ export type TradeIn = {
   qtyM2?: number | null
   weightKg?: number | null
   amountUsd?: number | null
+  unitPriceUsd?: number | null
+  weightPriceUsd?: number | null
+  tradeTerm?: string | null
+  thicknessMm?: number | null
+  lengthMm?: number | null
+  widthMm?: number | null
   loadPort?: string | null
   dischargePort?: string | null
   category?: string | null

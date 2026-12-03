@@ -1,10 +1,13 @@
-import_key,account_key,importer,date,exporter,origin,description,hs,qty,unit,weight_kg,amount_usd,discharge_port,category,is_target,is_duplicate,anomaly
-t1,demo-harbor,Demo Harbor Boards,2026-08-06,Example Mill,中国,4mm flat board demo,681182,2000,M2,66000,18000,演示北港,纤维水泥平板,1,0,
-t2,demo-harbor,Demo Harbor Boards,2025-05-02,Example Mill,中国,6mm flat board demo,681182,1500,M2,50000,14000,演示北港,纤维水泥平板,1,0,
-t3,demo-coast,CostaBuild Supply,2026-09-01,Example Facade,智利,facade board demo,681182,800,M2,22000,26000,演示南港,外墙板,1,0,
-t4,demo-retail,Pacific Retail Demo,2025-11-02,Example Mill,中国,8mm retail demo,681182,600,M2,18000,9000,演示东港,纤维水泥平板,1,0,
-t5,demo-drywall,Metro Drywall Demo,2026-07-19,Example Mill,中国,6mm drywall demo,681182,900,M2,24000,12000,演示北港,纤维水泥平板,1,0,
-t6,demo-project,Summit Projects Demo,2025-09-09,Example Mill,哥伦比亚,6mm project demo,681182,400,M2,11000,7000,演示南港,纤维水泥平板,1,0,
-t7,demo-replied,Reply Example Co,2026-10-02,Example Mill,中国,6mm demo,681182,700,M2,19000,11000,演示东港,纤维水泥平板,1,0,
-t8,demo-selva,Selva Materials Demo,2024-12-01,Example Mill,中国,4.5mm demo,681182,200,M2,5000,3000,演示北港,纤维水泥平板,1,0,
-t9,demo-logistics,Northline Forwarding,2026-01-01,UNKNOWN,中国,not a board demo,681182,10,PX,1000,0,演示港,非目标,0,0,金额为零
+import_key,account_key,importer,date,exporter,origin,description,hs,qty,unit,weight_kg,amount_usd,discharge_port,category,is_target,is_duplicate,anomaly,unit_price_usd,weight_price_usd,trade_term,thickness_mm,length_mm,width_mm
+t1,demo-harbor,Demo Harbor Boards,2026-08-06,Example Mill,中国,4mm 1220x2440 flat board demo,681182,2000,M2,66000,18000,演示北港,纤维水泥平板,1,0,,9,0.27,FOB,4,2440,1220
+t2,demo-harbor,Demo Harbor Boards,2025-05-02,Example Mill,中国,6mm 1220x2440 flat board demo,681182,1500,M2,50000,14000,演示北港,纤维水泥平板,1,0,,9.33,0.28,,6,2440,1220
+t10,demo-harbor,Demo Harbor Boards,2025-01-15,Example Mill,中国,4mm 1220x2440 flat board demo,681182,1000,M2,33000,8500,演示北港,纤维水泥平板,1,0,,8.5,0.26,CIF,4,2440,1220
+t11,demo-harbor,Demo Harbor Boards,2024-11-01,Example Mill,中国,6mm flat board demo missing price,681182,500,M2,12000,0,演示北港,纤维水泥平板,1,0,金额为零,,,,6,2440,1220
+t3,demo-coast,CostaBuild Supply,2026-09-01,Example Facade,智利,facade board demo,681182,800,M2,22000,26000,演示南港,外墙板,1,0,,32.5,1.18,,,
+t4,demo-retail,Pacific Retail Demo,2025-11-02,Example Mill,中国,8mm retail pack demo,681182,600,M2,18000,9000,演示东港,纤维水泥平板,1,0,,15,0.5,,8,2440,1220
+t12,demo-retail,Pacific Retail Demo,2025-06-01,Example Mill,中国,6mm retail pack demo,681182,400,M2,11000,4800,演示东港,纤维水泥平板,1,0,,12,0.44,,6,2440,1220
+t5,demo-drywall,Metro Drywall Demo,2026-07-19,Example Mill,中国,6mm drywall demo,681182,900,M2,24000,12000,演示北港,纤维水泥平板,1,0,,13.33,0.5,,6,2440,1220
+t6,demo-project,Summit Projects Demo,2025-09-09,Example Mill,哥伦比亚,6mm project demo,681182,400,M2,11000,7000,演示南港,纤维水泥平板,1,0,,17.5,0.64,,6,,,
+t7,demo-replied,Reply Example Co,2026-10-02,Example Mill,中国,6mm demo,681182,700,M2,19000,11000,演示东港,纤维水泥平板,1,0,,15.71,0.58,,6,2440,1220
+t8,demo-selva,Selva Materials Demo,2024-12-01,Example Mill,中国,4.5mm demo,681182,200,M2,5000,3000,演示北港,纤维水泥平板,1,0,,15,0.6,,4.5,2440,1220
+t9,demo-logistics,Northline Forwarding,2026-01-01,UNKNOWN,中国,not a board demo,681182,10,PX,1000,0,演示港,非目标,0,0,金额为零,,,,

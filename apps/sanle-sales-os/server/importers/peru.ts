@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import type { Db } from "../db/client"
 import type { AccountStats, Confidence, Light, Tier } from "../db/schema"
+import { parseSpec } from "../domain/account-intel"
 import { applyBundle } from "./apply"
 import { loadSheet } from "./excel"
 import { digits, namesMatch, normName, parseCsv } from "./names"
@@ -290,8 +291,34 @@ export async function buildPeruBundle(dir: string): Promise<Bundle> {
         isDuplicate: row["纳入去重统计"] === "否" || anomaly.includes("完全重复"),
         anomaly: anomaly || null,
         rawRow: num(row["原始行号"]),
+        unitPriceUsd: null as number | null,
+        weightPriceUsd: null as number | null,
+        tradeTerm: null as string | null,
+        thicknessMm: null as number | null,
+        lengthMm: null as number | null,
+        widthMm: null as number | null,
       }
     })
+
+  if (csvPath) {
+    const grid = parseCsv(readFileSync(csvPath, "utf8"))
+    const header = (grid[0] ?? []).map((cell) => cell.replace(/^\uFEFF/, "").trim())
+    const body = grid.slice(1)
+    if (body.length === trades.length) {
+      for (let i = 0; i < trades.length; i++) {
+        const rec = Object.fromEntries(header.map((key, col) => [key, body[i][col] ?? ""]))
+        const spec = parseSpec(`${rec["产品描述"] || ""} ${trades[i].description || ""}`)
+        trades[i].unitPriceUsd = num(rec["数量单价"] || "")
+        trades[i].weightPriceUsd = num(rec["重量单价"] || "")
+        trades[i].tradeTerm = rec["贸易方式"] || null
+        trades[i].thicknessMm = spec.thicknessMm
+        trades[i].lengthMm = spec.lengthMm
+        trades[i].widthMm = spec.widthMm
+      }
+    } else {
+      issues.push({ severity: "high", kind: "price_join", detail: `cleaned_records.csv ${body.length} 行，明细 ${trades.length} 行，对不上，数量单价没有写入` })
+    }
+  }
 
   const unmatched = new Set(trades.filter((t) => !t.accountKey).map((t) => t.importerName))
   for (const name of unmatched) issues.push({ severity: "medium", kind: "trade_unmatched", detail: `明细进口商「${name}」没有对上 31 家评分名单` })
@@ -303,7 +330,7 @@ export async function buildPeruBundle(dir: string): Promise<Bundle> {
   const odd = trades.filter((t) => (t.anomaly || "").includes("数量/重量")).length
   issues.push(
     { severity: "info", kind: "dedupe", detail: `明细 ${trades.length} 行，其中完全重复冗余 ${dup} 行。汇总金额只计首次。` },
-    { severity: zeroAmt ? "medium" : "info", kind: "zero_amount", detail: `${zeroAmt} 行金额为 0（多来自船运记录，数量单位不是面积）` },
+    { severity: zeroAmt ? "medium" : "info", kind: "zero_amount", detail: `${zeroAmt} 行金额为 0。这些行不展示成参考价，系统也不用金额除数量去补单价。` },
     { severity: "medium", kind: "zero_weight", detail: `${zeroW} 行重量为 0 或缺失，不能拿来算单价` },
     { severity: "info", kind: "unknown_exporter", detail: `${unknownEx} 行出口商是 UNKNOWN，不能当成竞品名字` },
     { severity: odd ? "medium" : "info", kind: "qty_weight", detail: `${odd} 行被标成数量/重量关系异常，不参与价格` },

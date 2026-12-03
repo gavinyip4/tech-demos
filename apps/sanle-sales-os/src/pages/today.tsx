@@ -23,10 +23,17 @@ type Task = {
   checklist: Record<string, boolean> | null
   lint: { level: string; message: string }[] | null
   contactPointId: string | null
+  confidence: string | null
+  channelReason: string
+  hookTitle: string | null
+  priceClear: boolean
+  noReply: boolean
 }
 
 type Today = { today: string; counts: Record<string, number>; items: Task[] }
 type Dash = { totals: { accounts: number; unassigned: number; stockPending: number; noContact: number }; tiers: { name: string; value: number }[]; stages: { name: string; value: number }[] }
+
+const CONF: Record<string, string> = { verified: "已核实", probable: "较可能", unverified: "未核实" }
 
 const STATUS: Record<string, string> = {
   pending_approval: "待审批",
@@ -74,7 +81,7 @@ export function TodayPage() {
             <button key={item.id} onClick={() => setId(item.id)} className={`w-full rounded-xl border bg-card p-3 text-left ${task?.id === item.id ? "ring-2 ring-primary" : ""}`}>
               <div className="flex items-center gap-2">
                 <Tier tier={item.tier} />
-                <span className={`text-xs ${item.bucket === "overdue" ? "text-rose-600" : "text-muted-foreground"}`}>{item.bucket === "overdue" ? "逾期" : "今天"} · {item.dueDate}</span>
+                <span className={`text-xs ${item.bucket === "overdue" ? "text-rose-600" : "text-muted-foreground"}`}>{item.bucket === "overdue" ? "逾期" : item.bucket === "later" ? "稍后" : "今天"} · {item.dueDate}</span>
               </div>
               <div className="mt-2 text-sm font-medium">{item.accountName}</div>
               <div className="text-xs text-muted-foreground">{item.title} · {STATUS[item.status] ?? item.status}</div>
@@ -156,9 +163,21 @@ function PaneInner(props: {
         <div className="mt-4 space-y-3">
           {task.channel === "email" && <input className="h-8 w-full rounded-lg border px-2 text-sm" value={props.subject} onChange={(e) => props.setSubject(e.target.value)} />}
           <textarea className="min-h-56 w-full rounded-lg border p-3 text-sm leading-6" value={props.body} onChange={(e) => props.setBody(e.target.value)} />
-          <div className="flex flex-wrap gap-3 text-sm">
-            <label className="flex items-center gap-2"><input type="checkbox" checked={!!props.checklist.address} onChange={(e) => props.setChecklist({ ...props.checklist, address: e.target.checked })} />已复核收件人</label>
-            <label className="flex items-center gap-2"><input type="checkbox" checked={!!props.checklist.kb} onChange={(e) => props.setChecklist({ ...props.checklist, kb: e.target.checked })} />知识版本已确认</label>
+          <div className="rounded-lg bg-muted p-3 text-sm">
+            <div className="font-medium">发出前检查清单</div>
+            <ul className="mt-2 space-y-1">
+              <li>联系点：{CONF[task.confidence ?? ""] ?? "没有联系点"}。只有已核实或较可能才能批准。</li>
+              <li>渠道：{task.channelReason}</li>
+              <li>钩子：{task.hookTitle ? `内部钩子是「${task.hookTitle}」。信里只留一句，不提提单。` : "没有可写进信的钩子，只问一个问题。"}</li>
+              <li>价格：{task.priceClear ? "规则检查没有看到价格、FOB 或交期。" : "文案里还有价格或条款，不能批准。"}</li>
+              {task.noReply && <li>无回复：这一步是 S1 之后的跟进。先核对是否收到，再考虑下一封。逾期会留在队列里。</li>}
+            </ul>
+            <div className="mt-3 flex flex-wrap gap-3">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={!!props.checklist.hook} onChange={(e) => props.setChecklist({ ...props.checklist, hook: e.target.checked })} />只用了一个钩子</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={!!props.checklist.question} onChange={(e) => props.setChecklist({ ...props.checklist, question: e.target.checked })} />只有一个明确问题</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={!!props.checklist.address} onChange={(e) => props.setChecklist({ ...props.checklist, address: e.target.checked })} />已复核收件人</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={!!props.checklist.kb} onChange={(e) => props.setChecklist({ ...props.checklist, kb: e.target.checked })} />知识版本已确认</label>
+            </div>
           </div>
           {(task.lint ?? []).length > 0 && (
             <ul className="space-y-1 text-xs">
@@ -169,7 +188,7 @@ function PaneInner(props: {
           )}
         </div>
       ) : (
-        <p className="mt-4 text-sm text-muted-foreground">{task.type === "reply" ? "客户已回复。先回规格、数量、用途和港口，先不要报价。" : "还没有可用联系人。补上之后再生成开发信。"}</p>
+        <p className="mt-4 text-sm text-muted-foreground">{task.type === "reply" ? "客户已回复。先回规格、数量、用途和港口，先不要报价。" : task.type === "channel_check" ? task.body : "还没有可用联系人。补上之后再生成开发信。"}</p>
       )}
       {props.blockers.length > 0 && (
         <ul className="mt-3 space-y-1 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">

@@ -49,6 +49,21 @@ const empty = (floor: number): Inputs => ({
 })
 
 type Account = { id: string; name: string; marketCode: string }
+type PriceLine = {
+  date: string | null
+  exporter: string | null
+  thicknessMm: number | null
+  lengthMm: number | null
+  widthMm: number | null
+  qty: number | null
+  unit: string | null
+  amountUsd: number | null
+  unitPriceUsd: number | null
+  tradeTerm: string | null
+  gaps: string[]
+  showPrice: boolean
+}
+type History = { chinaPrices: { lines: PriceLine[]; note: string; withPrice: number; zeroAmount: number; noUnitPrice: number } }
 
 export function QuotePage() {
   const { origin } = useOrigin()
@@ -61,6 +76,11 @@ export function QuotePage() {
   const [result, setResult] = useState<Result | null>(null)
   const [msg, setMsg] = useState("")
   const account = accounts.data?.find((a) => a.id === accountId) ?? accounts.data?.[0]
+  const history = useQuery({
+    queryKey: ["account", account?.id, "prices"],
+    enabled: !!account?.id,
+    queryFn: () => api<History>(`/api/accounts/${account!.id}`),
+  })
   const marketCode = account?.marketCode ?? "DEMO"
 
   useEffect(() => {
@@ -99,6 +119,32 @@ export function QuotePage() {
         <h1 className="text-xl font-semibold">报价试算</h1>
         <p className="text-sm text-muted-foreground">装柜片数来自知识库。出厂价、汇率、海运费都要你自己填，空着就当没有。</p>
       </div>
+      <section className="rounded-xl border bg-card p-4">
+        <h2 className="text-sm font-medium">历史采购价与尺寸</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{history.data?.chinaPrices.note ?? "正在读导入记录…"}</p>
+        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+          {history.data?.chinaPrices.lines.slice(0, 6).map((line, index) => (
+            <article key={`${line.date}-${index}`} className="rounded-lg border p-3">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className="text-sm font-medium">{line.date ?? "无日期"}</span>
+                <span className="text-xs text-muted-foreground">{line.exporter || "出口商空"} · {line.tradeTerm || "条款未写"}</span>
+              </div>
+              <p className="mt-2 text-sm">
+                {line.thicknessMm ? `${line.thicknessMm} mm` : "厚度读不出"}
+                {line.lengthMm && line.widthMm ? ` · ${line.lengthMm}×${line.widthMm}` : " · 尺寸读不出"}
+                {line.qty != null ? ` · ${line.qty} ${line.unit ?? ""}` : ""}
+              </p>
+              {line.showPrice ? (
+                <p className="mt-2 text-lg font-semibold">{line.unitPriceUsd?.toFixed(2)} 美元/{line.unit || "单位空"} <span className="text-sm font-normal text-muted-foreground">金额 {line.amountUsd}</span></p>
+              ) : (
+                <p className="mt-2 text-sm text-rose-700">没有可展示的单价</p>
+              )}
+              {line.gaps.length > 0 && <ul className="mt-2 space-y-1 text-xs text-amber-800">{line.gaps.map((gap) => <li key={gap}>{gap}</li>)}</ul>}
+            </article>
+          ))}
+        </div>
+        {history.data && history.data.chinaPrices.lines.length === 0 && <p className="mt-3 text-sm">这份客户没有中国原产记录。下面的试算不会自动填一个参考价。</p>}
+      </section>
       <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
         <div className="space-y-3 rounded-xl border bg-card p-4">
           <Field label="客户">

@@ -9,6 +9,7 @@ import { hasErrors, lintOutreach } from "../server/domain/outreach-lint"
 import { validateOrder } from "../server/domain/order-validation"
 import { priorityOf } from "../server/domain/priority"
 import { buildQuote, lookupLoading } from "../server/domain/quote"
+import { buildHooks, chinaPrices, parseSpec, researchBrief } from "../server/domain/account-intel"
 import { draftCopy } from "../server/domain/templates"
 import { openDb } from "../server/db/client"
 import { importBundleDir } from "../server/importers/bundle"
@@ -78,12 +79,47 @@ describe("domain", () => {
 
   test("unverified contact blocks approval", () => {
     const gate = approvalGate({ point: { confidence: "unverified", isGeneric: false, deliveryStatus: "unknown", doNotContact: false, kind: "email" }, stockCheck: "clear", lintErrors: 0 })
-    expect(gate.blockers.some((b) => b.includes("未核实"))).toBe(true)
+    expect(gate.blockers.some((b) => b.includes("不能批准"))).toBe(true)
+    expect(applyEvent(base, DEFAULT_STEPS, { type: "sent", on: "2026-12-03" }).followUps).toContain("channel_check")
   })
 
   test("names ignore legal suffixes", () => {
     expect(normName("HOMECENTERS PERUANOS S.A.")).toBe("HOMECENTERS PERUANOS")
     expect(normName("BUILDEX S.A.C.")).toBe("BUILDEX")
+  })
+})
+
+describe("account intel", () => {
+  const ship = (patch: Partial<Parameters<typeof chinaPrices>[0][number]>) => ({
+    date: "2026-08-06", exporter: "Example Mill", origin: "中国", description: "4mm 1220x2440", category: "纤维水泥平板",
+    qty: 1000, unit: "M2", amountUsd: 9000, unitPriceUsd: 9, tradeTerm: "FOB", thicknessMm: 4, lengthMm: 2440, widthMm: 1220,
+    isTarget: true, anomaly: null, dischargePort: "演示北港", ...patch,
+  })
+
+  test("size is read only from an explicit pattern", () => {
+    expect(parseSpec("4mm 1220x2440 flat")).toEqual({ thicknessMm: 4, lengthMm: 2440, widthMm: 1220 })
+    expect(parseSpec("placas sin medida")).toEqual({ thicknessMm: null, lengthMm: null, widthMm: null })
+  })
+
+  test("zero amount is a gap and not a price", () => {
+    const priced = chinaPrices([ship({ amountUsd: 0, unitPriceUsd: 0, tradeTerm: null, thicknessMm: null, description: "no size" })])
+    expect(priced.lines[0].showPrice).toBe(false)
+    expect(priced.lines[0].unitPriceUsd).toBeNull()
+    expect(priced.lines[0].gaps.some((gap) => gap.includes("金额为 0"))).toBe(true)
+    expect(priced.zeroAmount).toBe(1)
+  })
+
+  test("hooks stay inside the shipment facts", () => {
+    const rows = [ship({}), ship({ date: "2025-05-02", thicknessMm: 6 }), ship({ date: "2025-01-15" })]
+    const hooks = buildHooks({ productRoute: "4/6mm 平板", shipments: rows, today: "2026-12-03" })
+    expect(hooks.some((hook) => hook.code === "second-source" && hook.confidence === "可引")).toBe(true)
+    expect(hooks.some((hook) => hook.code === "size")).toBe(true)
+    const brief = researchBrief({ name: "Demo Harbor", shipments: rows, today: "2026-12-03" })
+    expect(brief.narrative.startsWith("待核实")).toBe(true)
+    const draft = draftCopy({ step: "S1", channel: "email", company: "Demo Harbor Boards（演示）", market: "your market", productRoute: "4/6mm 平板", signature: "Gavin\nSanle Group", hookLine: hooks[0].emailLine, question: hooks[0].question })
+    expect(draft.body).toContain(hooks[0].question)
+    expect(draft.body.toLowerCase()).not.toContain("fob")
+    expect(draft.body.toLowerCase()).not.toContain("bill of lading")
   })
 })
 

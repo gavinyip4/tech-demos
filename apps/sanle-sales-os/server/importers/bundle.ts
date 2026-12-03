@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Db } from "../db/client"
 import type { AccountStats, Confidence, ContactKind, Light, Tier } from "../db/schema"
+import { parseSpec } from "../domain/account-intel"
 import { applyBundle } from "./apply"
 import { csvObjects } from "./names"
 import type { Bundle } from "./types"
@@ -76,10 +77,14 @@ export function readBundle(dir: string): Bundle {
       origin: r.origin || null,
       description: r.description || null,
       hs: r.hs || null,
-      qty: r.qty ? Number(r.qty) : null,
+      qty: optionalNum(r.qty),
       unit: r.unit || null,
-      weightKg: r.weight_kg ? Number(r.weight_kg) : null,
-      amountUsd: r.amount_usd ? Number(r.amount_usd) : null,
+      weightKg: optionalNum(r.weight_kg),
+      amountUsd: optionalNum(r.amount_usd),
+      unitPriceUsd: optionalNum(r.unit_price_usd),
+      weightPriceUsd: optionalNum(r.weight_price_usd),
+      tradeTerm: r.trade_term || null,
+      ...filledSpec(r.description || "", r),
       dischargePort: r.discharge_port || null,
       category: r.category || null,
       isTarget: r.is_target !== "0",
@@ -90,6 +95,21 @@ export function readBundle(dir: string): Bundle {
     trades = []
   }
   return { market, accounts, points, trades, sources: [], issues: [] }
+}
+
+function optionalNum(value: string | undefined): number | null {
+  if (value == null || value.trim() === "") return null
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
+
+function filledSpec(description: string, row: Record<string, string>) {
+  const parsed = parseSpec(description)
+  return {
+    thicknessMm: optionalNum(row.thickness_mm) ?? parsed.thicknessMm,
+    lengthMm: optionalNum(row.length_mm) ?? parsed.lengthMm,
+    widthMm: optionalNum(row.width_mm) ?? parsed.widthMm,
+  }
 }
 
 export function importBundleDir(db: Db, dir: string, dataOrigin: "real" | "sample" = "sample") {

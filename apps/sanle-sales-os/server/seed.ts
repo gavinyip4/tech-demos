@@ -1,20 +1,41 @@
-import { eq } from "drizzle-orm"
+import { eq, inArray } from "drizzle-orm"
 import { resolve } from "node:path"
 import { ROOT, type Db } from "./db/client"
 import { ensureBase, saveDeal, saveOrder } from "./actions"
 import { addDays, todayStr } from "./domain/dates"
 import { lintOutreach } from "./domain/outreach-lint"
 import { buildQuote } from "./domain/quote"
+import { buildHooks, emailHook, normalizeShipment, type Shipment } from "./domain/account-intel"
 import { draftCopy } from "./domain/templates"
 import { importBundleDir } from "./importers/bundle"
-import { accounts, competitorPrices, contactPoints, deals, enrollments, interactions, quotes, savedViews, settings, tasks } from "./db/schema"
+import { accounts, competitorPrices, contactPoints, contacts, deals, enrollments, interactions, orders, quotes, savedViews, settings, tasks, tradeRecords } from "./db/schema"
 
 export function ensureSeed(db: Db) {
   ensureBase(db)
-  if (!db.select().from(accounts).all().some((a) => a.marketCode === "DEMO")) {
-    importBundleDir(db, resolve(ROOT, "sample-data/demo"), "sample")
+  const version = db.select().from(settings).where(eq(settings.key, "demoBriefVersion")).get()
+  if (version?.value === "4") return
+  wipeSample(db)
+  importBundleDir(db, resolve(ROOT, "sample-data/demo"), "sample")
+  seedWorkflow(db)
+  db.insert(settings).values({ key: "demoBriefVersion", value: "4" }).onConflictDoUpdate({ target: settings.key, set: { value: "4" } }).run()
+}
+
+function wipeSample(db: Db) {
+  const ids = db.select().from(accounts).all().filter((row) => row.dataOrigin === "sample" || row.marketCode === "DEMO").map((row) => row.id)
+  if (ids.length) {
+    db.delete(tasks).where(inArray(tasks.accountId, ids)).run()
+    db.delete(enrollments).where(inArray(enrollments.accountId, ids)).run()
+    db.delete(deals).where(inArray(deals.accountId, ids)).run()
+    db.delete(quotes).where(inArray(quotes.accountId, ids)).run()
+    db.delete(orders).where(inArray(orders.accountId, ids)).run()
+    db.delete(interactions).where(inArray(interactions.accountId, ids)).run()
+    db.delete(contactPoints).where(inArray(contactPoints.accountId, ids)).run()
+    db.delete(contacts).where(inArray(contacts.accountId, ids)).run()
+    db.delete(accounts).where(inArray(accounts.id, ids)).run()
   }
-  if (!db.select().from(deals).get()) seedWorkflow(db)
+  db.delete(tradeRecords).where(eq(tradeRecords.marketCode, "DEMO")).run()
+  db.delete(competitorPrices).where(eq(competitorPrices.marketCode, "DEMO")).run()
+  db.delete(savedViews).where(eq(savedViews.name, "先看 A 类")).run()
 }
 
 function byKey(db: Db, key: string) {
@@ -51,21 +72,27 @@ function seedWorkflow(db: Db) {
   const project = byKey(db, "demo-project")
 
   const draftFor = (account: typeof harbor, step: "S1" | "S2" | "S3", channel: "email" | "whatsapp") => {
-    const draft = draftCopy({ step, channel, company: account.name, market: "your market", productRoute: account.productRoute, signature })
+    const shipments: Shipment[] = db.select().from(tradeRecords).where(eq(tradeRecords.accountId, account.id)).all().map((row) => ({
+      date: row.date, exporter: row.exporter, origin: row.origin, description: row.description, category: row.category,
+      qty: row.qty, unit: row.unit, amountUsd: row.amountUsd, unitPriceUsd: row.unitPriceUsd, tradeTerm: row.tradeTerm,
+      thicknessMm: row.thicknessMm, lengthMm: row.lengthMm, widthMm: row.widthMm,       isTarget: row.isTarget, anomaly: row.anomaly, dischargePort: row.dischargePort,
+    })).map((row) => normalizeShipment(row as Shipment))
+    const hook = emailHook(buildHooks({ productRoute: account.productRoute, shipments, today }))
+    const draft = draftCopy({ step, channel, company: account.name, market: "your market", productRoute: account.productRoute, signature, hookLine: hook?.emailLine, question: hook?.question })
     return { ...draft, lint: lintOutreach({ subject: draft.subject, body: draft.body, channel }) }
   }
 
   const harborEnr = db.insert(enrollments).values({ accountId: harbor.id, cadenceId: "cadence-default", ownerId: "owner-gavin", status: "active", currentStep: 1, nextDueDate: yesterday }).returning().get()
   const harborDraft = draftFor(harbor, "S1", "email")
-  db.insert(tasks).values({ type: "outreach", title: `S1 · 邮件 · ${harbor.name}`, accountId: harbor.id, enrollmentId: harborEnr.id, contactPointId: point(db, harbor.id, "email")?.id, stepNo: 1, label: "S1", channel: "email", dueDate: yesterday, status: "pending_approval", subject: harborDraft.subject, body: harborDraft.body, lint: harborDraft.lint, checklist: { address: false, kb: false }, ownerId: "owner-gavin" }).run()
+  db.insert(tasks).values({ type: "outreach", title: `S1 · 邮件 · ${harbor.name}`, accountId: harbor.id, enrollmentId: harborEnr.id, contactPointId: point(db, harbor.id, "email")?.id, stepNo: 1, label: "S1", channel: "email", dueDate: yesterday, status: "pending_approval", subject: harborDraft.subject, body: harborDraft.body, lint: harborDraft.lint, checklist: { address: false, kb: false, hook: false, question: false }, ownerId: "owner-gavin" }).run()
 
   const coastEnr = db.insert(enrollments).values({ accountId: coast.id, cadenceId: "cadence-default", ownerId: "owner-gavin", status: "active", currentStep: 2, nextDueDate: today }).returning().get()
   const coastDraft = draftFor(coast, "S2", "whatsapp")
-  db.insert(tasks).values({ type: "outreach", title: `S2 · WhatsApp · ${coast.name}`, accountId: coast.id, enrollmentId: coastEnr.id, contactPointId: point(db, coast.id, "whatsapp")?.id, stepNo: 2, label: "S2", channel: "whatsapp", dueDate: today, status: "pending_approval", subject: coastDraft.subject, body: coastDraft.body, lint: coastDraft.lint, checklist: { address: true, kb: false }, ownerId: "owner-gavin" }).run()
+  db.insert(tasks).values({ type: "outreach", title: `S2 · WhatsApp · ${coast.name}`, accountId: coast.id, enrollmentId: coastEnr.id, contactPointId: point(db, coast.id, "whatsapp")?.id, stepNo: 2, label: "S2", channel: "whatsapp", dueDate: today, status: "pending_approval", subject: coastDraft.subject, body: coastDraft.body, lint: coastDraft.lint, checklist: { address: true, kb: false, hook: false, question: false }, ownerId: "owner-gavin" }).run()
 
   const retailEnr = db.insert(enrollments).values({ accountId: retail.id, cadenceId: "cadence-default", ownerId: "owner-gavin", status: "active", currentStep: 1, nextDueDate: today }).returning().get()
   const retailDraft = draftFor(retail, "S1", "email")
-  db.insert(tasks).values({ type: "outreach", title: `S1 · 邮件 · ${retail.name}`, accountId: retail.id, enrollmentId: retailEnr.id, contactPointId: point(db, retail.id, "email")?.id, stepNo: 1, label: "S1", channel: "email", dueDate: today, status: "approved", subject: retailDraft.subject, body: retailDraft.body, lint: retailDraft.lint, checklist: { address: true, kb: true }, ownerId: "owner-gavin", approvedBy: "Gavin", approvedAt: new Date().toISOString() }).run()
+  db.insert(tasks).values({ type: "outreach", title: `S1 · 邮件 · ${retail.name}`, accountId: retail.id, enrollmentId: retailEnr.id, contactPointId: point(db, retail.id, "email")?.id, stepNo: 1, label: "S1", channel: "email", dueDate: today, status: "approved", subject: retailDraft.subject, body: retailDraft.body, lint: retailDraft.lint, checklist: { address: true, kb: true, hook: true, question: true }, ownerId: "owner-gavin", approvedBy: "Gavin", approvedAt: new Date().toISOString() }).run()
 
   db.insert(tasks).values({ type: "find_contact", title: `补联系人 · ${facade.name}`, accountId: facade.id, dueDate: today, status: "open", channel: "other", ownerId: "owner-gavin" }).run()
 

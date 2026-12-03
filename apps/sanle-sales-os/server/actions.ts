@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto"
 import { and, eq } from "drizzle-orm"
 import type { Db } from "./db/client"
+import { buildHooks, emailHook, normalizeShipment, type Shipment } from "./domain/account-intel"
 import { approvalGate, applyEvent, resolveChannel, type PointLike } from "./domain/cadence"
-import { todayStr, addDays } from "./domain/dates"
+import { todayStr, addDays, addBusinessDays } from "./domain/dates"
 import { diffFields, audit } from "./domain/audit"
 import { hasErrors, lintOutreach } from "./domain/outreach-lint"
 import { buildQuote, type QuoteInput } from "./domain/quote"
@@ -24,6 +25,7 @@ import {
   quotes,
   settings,
   tasks,
+  tradeRecords,
   type ContactKind,
   type DealStage,
   type Stage,
@@ -171,8 +173,7 @@ export function enroll(db: Db, accountId: string) {
       .get()
     return { enrollment, task }
   }
-  const marketName = account.marketCode === "PE" ? "Peru" : account.marketCode === "DEMO" ? "your market" : account.marketCode
-  const draft = draftCopy({ step: "S1", channel: resolved.channel, company: account.name, market: marketName, productRoute: account.productRoute, signature: setting(db, "signature", "") })
+  const draft = draftFor(db, account, "S1", resolved.channel)
   const lint = lintOutreach({ subject: draft.subject, body: draft.body, channel: resolved.channel })
   const task = db
     .insert(tasks)
@@ -190,7 +191,7 @@ export function enroll(db: Db, accountId: string) {
       subject: draft.subject,
       body: draft.body,
       lint,
-      checklist: { address: false, kb: false },
+      checklist: { address: false, kb: false, hook: false, question: false },
       ownerId: account.ownerId ?? "owner-gavin",
     })
     .returning()
@@ -239,6 +240,8 @@ export function approveTask(db: Db, id: string, overrideUnverified = false) {
   const checklist = task.checklist ?? {}
   if (!checklist.address) blockers.push("接收地址未复核")
   if (!checklist.kb) blockers.push("知识版本未确认")
+  if (!checklist.hook) blockers.push("发出前检查：还没确认这封只用了一个钩子")
+  if (!checklist.question) blockers.push("发出前检查：还没确认正文只有一个明确问题")
   if (blockers.length) throw new HttpError("还有阻断项", 409, { blockers, warnings: gate.warnings })
   const contentHash = hash(task.subject ?? "", task.body ?? "")
   db.update(tasks).set({ status: "approved", lint, approvedBy: "Gavin", approvedAt: new Date().toISOString(), contentHash }).where(eq(tasks.id, id)).run()
@@ -278,8 +281,7 @@ export function markSent(db: Db, id: string) {
     if (!resolved) {
       next = db.insert(tasks).values({ type: "find_contact", title: `补联系人 · ${account.name}`, accountId: account.id, enrollmentId: enrollment.id, dueDate: result.next.nextDueDate, status: "open", channel: "other", ownerId: task.ownerId }).returning().get()
     } else {
-      const marketName = account.marketCode === "PE" ? "Peru" : "your market"
-      const draft = draftCopy({ step: nextStep.label as "S1" | "S2" | "S3", channel: resolved.channel, company: account.name, market: marketName, productRoute: account.productRoute, signature: setting(db, "signature", "") })
+      const draft = draftFor(db, account, nextStep.label as "S1" | "S2" | "S3", resolved.channel)
       const lint = lintOutreach({ subject: draft.subject, body: draft.body, channel: resolved.channel })
       next = db
         .insert(tasks)
@@ -297,15 +299,84 @@ export function markSent(db: Db, id: string) {
           subject: draft.subject,
           body: draft.body,
           lint,
-          checklist: { address: false, kb: false },
+          checklist: { address: false, kb: false, hook: false, question: false },
           ownerId: task.ownerId,
         })
         .returning()
         .get()
     }
   }
+  if (result.followUps.includes("channel_check")) {
+    db.insert(tasks)
+      .values({
+        type: "channel_check",
+        title: `核对是否收到 · ${account.name}`,
+        accountId: account.id,
+        enrollmentId: enrollment.id,
+        dueDate: addBusinessDays(today, 2),
+        status: "open",
+        channel: "other",
+        body: "S1 已登记为手工发出。若还没有回复，先打电话或用 WhatsApp 问一句是否收到。不要报价。系统不会代发。",
+        ownerId: task.ownerId,
+      })
+      .run()
+  }
   audit(db, { entityType: "task", entityId: id, action: "sent", after: { nextDue: result.next.nextDueDate, status: result.next.status } })
   return { enrollment: result.next, next }
+}
+
+function draftFor(db: Db, account: { id: string; name: string; marketCode: string; productRoute: string }, step: "S1" | "S2" | "S3", channel: "email" | "whatsapp") {
+  const shipments = db.select().from(tradeRecords).where(eq(tradeRecords.accountId, account.id)).all().map((row) => normalizeShipment(shipmentOf(row)))
+  const hook = emailHook(buildHooks({ productRoute: account.productRoute, shipments, today: todayStr() }))
+  const marketName = account.marketCode === "PE" ? "Peru" : account.marketCode === "DEMO" ? "your market" : account.marketCode
+  return draftCopy({
+    step,
+    channel,
+    company: account.name,
+    market: marketName,
+    productRoute: account.productRoute,
+    signature: setting(db, "signature", ""),
+    hookLine: hook?.emailLine,
+    question: hook?.question,
+  })
+}
+
+function shipmentOf(row: {
+  date: string | null
+  exporter: string | null
+  origin: string | null
+  description: string | null
+  category: string | null
+  qty: number | null
+  unit: string | null
+  amountUsd: number | null
+  unitPriceUsd: number | null
+  tradeTerm: string | null
+  thicknessMm: number | null
+  lengthMm: number | null
+  widthMm: number | null
+  isTarget: boolean
+  anomaly: string | null
+  dischargePort: string | null
+}): Shipment {
+  return {
+    date: row.date,
+    exporter: row.exporter,
+    origin: row.origin,
+    description: row.description,
+    category: row.category,
+    qty: row.qty,
+    unit: row.unit,
+    amountUsd: row.amountUsd,
+    unitPriceUsd: row.unitPriceUsd,
+    tradeTerm: row.tradeTerm,
+    thicknessMm: row.thicknessMm,
+    lengthMm: row.lengthMm,
+    widthMm: row.widthMm,
+    isTarget: row.isTarget,
+    anomaly: row.anomaly,
+    dischargePort: row.dischargePort,
+  }
 }
 
 export function stopEnrollment(db: Db, taskId: string, type: "reply" | "unsubscribe" | "bounce" | "manual") {

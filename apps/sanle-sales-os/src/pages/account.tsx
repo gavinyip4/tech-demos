@@ -28,6 +28,8 @@ type Detail = {
   timeline: { id: string; occurredAt: string; summary: string; type: string }[]
   tradeYears: { year: string; usd: number }[]
   stats: { usd: number; kg: number; records: number; chinaRecords: number; origins: string[]; lastDate: string | null } | null
+  research: { facts: { label: string; value: string }[]; narrative: string; gaps: string[] }
+  hooks: { code: string; title: string; pain: string; evidence: string; confidence: string; sanle: string; question: string }[]
 }
 
 const KIND: Record<string, string> = { email: "邮箱", phone: "电话", whatsapp: "WhatsApp", web: "网页" }
@@ -121,6 +123,46 @@ export function AccountPage() {
           </ul>
         </section>
       </div>
+      <section className="rounded-xl border bg-card p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-sm font-medium">背调</h2>
+          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">待核实</span>
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground">只按已导入的提单字段归纳。没有写成事实的句子，都是假设。</p>
+        <p className="mt-3 text-sm leading-6">{row.research.narrative}</p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          {row.research.facts.map((fact) => (
+            <div key={fact.label} className="rounded-lg bg-muted p-3">
+              <div className="text-xs text-muted-foreground">{fact.label}</div>
+              <div className="text-sm">{fact.value}</div>
+            </div>
+          ))}
+        </div>
+        {row.research.gaps.length > 0 && (
+          <ul className="mt-3 space-y-1 text-sm text-amber-800">
+            {row.research.gaps.map((gap) => <li key={gap}>缺口 · {gap}</li>)}
+          </ul>
+        )}
+      </section>
+      <section className="rounded-xl border bg-card p-4">
+        <h2 className="text-sm font-medium">痛点与开发钩子</h2>
+        <p className="mt-1 text-xs text-muted-foreground">最多三条。存疑的不写进开发信。交期和包装如果还没确认，卡片上会标待业务确认。</p>
+        <div className="mt-3 grid gap-3 lg:grid-cols-3">
+          {row.hooks.map((hook) => (
+            <article key={hook.code} className="rounded-lg border p-3">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-medium">{hook.title}</h3>
+                <span className={`rounded-full px-2 py-0.5 text-xs ${hook.confidence === "可引" ? "bg-emerald-100 text-emerald-900" : hook.confidence === "参考" ? "bg-amber-100 text-amber-900" : "bg-muted text-muted-foreground"}`}>{hook.confidence}</span>
+              </div>
+              <p className="mt-2 text-sm">{hook.pain}</p>
+              <p className="mt-2 text-xs text-muted-foreground">证据 · {hook.evidence}</p>
+              <p className="mt-2 text-xs">三乐能接的 · {hook.sanle}</p>
+              <p className="mt-2 text-sm">问这一句：{hook.question}</p>
+            </article>
+          ))}
+          {row.hooks.length === 0 && <p className="text-sm text-muted-foreground">没有够格的钩子。开发信只问厚度，不编痛点。</p>}
+        </div>
+      </section>
       <section className="rounded-xl border bg-card p-4">
         <h2 className="text-sm font-medium">时间线</h2>
         <ol className="mt-3 space-y-3 border-l pl-4">
