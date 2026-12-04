@@ -1,4 +1,6 @@
+import { useQuery } from "@tanstack/react-query"
 import { NavLink, Outlet } from "react-router"
+import { api } from "@/lib/api"
 import { useOrigin } from "@/origin"
 
 const LINKS = [
@@ -14,6 +16,7 @@ const LINKS = [
 
 export function Shell() {
   const { origin, setOrigin } = useOrigin()
+  const status = useQuery({ queryKey: ["import-status"], queryFn: () => api<{ realAccounts: number }>("/api/import/status") })
   return (
     <div className="min-h-screen bg-muted/30 text-foreground">
       <aside className="fixed inset-y-0 hidden w-52 flex-col border-r bg-background p-4 md:flex">
@@ -43,6 +46,14 @@ export function Shell() {
               <button className={`rounded-full px-3 py-1 ${origin === "real" ? "bg-primary text-primary-foreground" : ""}`} onClick={() => setOrigin("real")}>已导入</button>
             </div>
           </div>
+          {origin === "sample" && (status.data?.realAccounts ?? 0) > 0 && (
+            <button className="mt-2 block text-left text-xs text-primary underline" onClick={() => setOrigin("real")}>
+              已导入 {status.data?.realAccounts} 家真实客户。点这里从演示切过去。
+            </button>
+          )}
+          {origin === "real" && status.data?.realAccounts === 0 && (
+            <p className="mt-2 text-xs text-muted-foreground">还没有已导入客户。到「数据」页上传秘鲁包和精简名单。</p>
+          )}
         </header>
         <main className="p-3 md:p-6">
           <Outlet />

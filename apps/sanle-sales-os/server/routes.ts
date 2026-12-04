@@ -28,9 +28,10 @@ import type { Db } from "./db/client"
 import { lookupLoading } from "./domain/quote"
 import { refreshResearch } from "./research-store"
 import { addManualOpportunity, connectorStatus, ingestInbound, listInbox, patchOpportunity } from "./inbound"
-import { deals, markets, orders, quotes, savedViews, settings, type OpportunityStage } from "./db/schema"
+import { accounts, deals, markets, orders, quotes, savedViews, settings, type OpportunityStage } from "./db/schema"
 import { importPeru } from "./importers/peru"
 import { importShortlist } from "./importers/shortlist"
+import { LOCAL_PACK_DIR, localPackAvailable, maxUploadBytes, unpackZips } from "./importers/upload"
 import { accountCards, accountDetail, dashboard, marketOverview, meta, orderWithIssues, qualityReport, todayQueue, type Origin } from "./queries"
 
 const quoteInput = z.object({
@@ -96,7 +97,7 @@ async function writeUpload(c: { req: { parseBody: (options?: { all?: boolean }) 
     const items = Array.isArray(value) ? value : [value]
     for (const item of items) {
       if (!(item instanceof File)) continue
-      if (item.size > 20_000_000) throw new HttpError("单个文件超过 20MB", 400)
+      if (item.size > maxUploadBytes()) throw new HttpError("单个文件超过 40MB", 400)
       const name = item.name.split(/[/\\]/).pop()?.replace(/^\.+/, "") ?? ""
       if (!name || name.includes("..")) throw new HttpError("文件名不正确", 400)
       writeFileSync(join(dir, name), Buffer.from(await item.arrayBuffer()))
@@ -334,11 +335,17 @@ export function createApp(db: Db) {
     db.delete(savedViews).where(eq(savedViews.id, c.req.param("id"))).run()
     return c.json({ ok: true })
   })
+  app.get("/api/import/status", (c) => c.json({
+    realAccounts: db.select().from(accounts).all().filter((row) => row.dataOrigin === "real").length,
+    sampleAccounts: db.select().from(accounts).all().filter((row) => row.dataOrigin === "sample").length,
+    localPack: localPackAvailable(),
+  }))
   app.post("/api/import/shortlist", async (c) => {
     const dir = await writeUpload(c)
     try {
-      const file = findUploaded(dir, "开发信") ?? findUploaded(dir, ".xlsx")
-      if (!file) throw new HttpError("没有找到名单 xlsx", 400)
+      unpackZips(dir)
+      const file = findUploaded(dir, "开发信") ?? findUploaded(dir, "精简名单") ?? findUploaded(dir, ".xlsx")
+      if (!file) throw new HttpError("没有找到名单 xlsx。请上传工作表「开发信导入」的那个文件。", 400)
       return c.json(importShortlist(db, file))
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -347,11 +354,27 @@ export function createApp(db: Db) {
   app.post("/api/import/peru", async (c) => {
     const dir = await writeUpload(c)
     try {
+      unpackZips(dir)
       const result = await importPeru(db, dir)
-      return c.json({ accounts: result.accounts, points: result.points, trades: result.trades, issues: result.issues })
+      const shortFile = findUploaded(dir, "开发信") ?? findUploaded(dir, "精简名单")
+      const shortlist = shortFile ? importShortlist(db, shortFile) : null
+      return c.json({ accounts: result.accounts, points: result.points, trades: result.trades, issues: result.issues, shortlist })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+  app.post("/api/import/local-pack", async (c) => {
+    if (!localPackAvailable()) return c.json({ error: "线上不能从服务器目录导入。请用本页上传文件。" }, 404)
+    const peru = await importPeru(db, LOCAL_PACK_DIR)
+    const shortFile = findUploaded(LOCAL_PACK_DIR, "开发信")
+    const shortlist = shortFile ? importShortlist(db, shortFile) : null
+    return c.json({
+      accounts: peru.accounts,
+      points: peru.points,
+      trades: peru.trades,
+      issues: peru.issues,
+      shortlist,
+    })
   })
   app.patch("/api/settings", async (c) => {
     const input = await body(c, z.object({ key: z.enum(["marginFloorPct", "replySlaDays", "signature"]), value: z.union([z.string(), z.number()]) }))

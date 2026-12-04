@@ -6,6 +6,14 @@ export class ApiError extends Error {
   }
 }
 
+export async function upload<T>(path: string, body: FormData): Promise<T> {
+  const res = await fetch(path, { method: "POST", body })
+  const text = await res.text()
+  const data = text ? JSON.parse(text) : {}
+  if (!res.ok) throw new ApiError(data.error || "请求失败", data)
+  return data as T
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,

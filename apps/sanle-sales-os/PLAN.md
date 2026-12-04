@@ -154,7 +154,7 @@ v5 评分（满分 100：产品匹配 30 + 样本规模 25 + 近期 15 + 持续 
 
 手机上今日工作先出草稿，客户列表和询盘改成单列，导航可以横滑。仍不好用的地方：商机看板要横滑、地图和报价试算的宽表、数据导入页、图表横轴上的长名字。
 
-加纳和肯尼亚的审核通过精简名单用 `bun run import -- shortlist`。公共邮箱标成较可能的公司入口，不标已核实的个人买家。替补联系人先标成不要联系。审批保持人工，`externalSendEnabled` 固定为关。登录后的 `POST /api/import/peru` 和 `POST /api/import/shortlist` 只回数量，不回邮箱。预览环境不打开正式客户库。
+加纳和肯尼亚的审核通过精简名单用 `bun run import -- shortlist`，也可以在「数据」页上传。公共邮箱标成较可能的公司入口，不标已核实的个人买家。替补联系人先标成不要联系。审批保持人工，`externalSendEnabled` 固定为关。登录后的 `POST /api/import/peru` 和 `POST /api/import/shortlist` 收文件或 zip，只回数量，不回邮箱。秘鲁 zip 里如果带了精简名单，会一起导入。`POST /api/import/local-pack` 只在没有 `DATABASE_URL` 的本机读取上传目录，发布后的网站不提供。预览环境不打开正式客户库。右上角「演示 / 已导入」决定看见哪一批；上传成功会切到已导入。
 
 ## 7. 再评估点
 

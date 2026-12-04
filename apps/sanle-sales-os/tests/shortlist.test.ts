@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process"
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as XLSX from "xlsx"
@@ -67,6 +68,50 @@ describe("shortlist confidence", () => {
     expect(json.markets[0]).toMatchObject({ code: "GH", accounts: 1, verified: 0 })
     expect(JSON.stringify(json)).not.toContain("dana@example.com")
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  test("a shortlist zip uploads and a path escape is refused", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sanle-zip-"))
+    const xlsx = join(dir, "开发信导入.xlsx")
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
+      row("KE-009", "Example Zip", "肯尼亚", "Eve", "Buyer", "eve@example.com", "公司公共邮箱", "1"),
+    ]), "开发信导入")
+    XLSX.writeFile(wb, xlsx)
+    const zip = join(dir, "pack.zip")
+    execFileSync("zip", ["-j", zip, xlsx])
+    const { db } = openDb(join(dir, "app.db"))
+    const app = createApp(db)
+    const body = new FormData()
+    body.set("file", new File([Bun.file(zip)], "pack.zip"))
+    const res = await app.request("/api/import/shortlist", { method: "POST", body })
+    expect(res.status).toBe(200)
+    const json = await res.json() as { markets: { code: string; verified: number }[] }
+    expect(json.markets[0]).toMatchObject({ code: "KE", verified: 0 })
+
+    const evil = join(dir, "evil.zip")
+    writeFileSync(join(dir, "note.txt"), "nope")
+    execFileSync("python3", ["-c", "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.write(sys.argv[2], '../note.txt')" , evil, join(dir, "note.txt")])
+    const bad = new FormData()
+    bad.set("file", new File([Bun.file(evil)], "evil.zip"))
+    const refused = await app.request("/api/import/shortlist", { method: "POST", body: bad })
+    expect(refused.status).toBe(400)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test("the server-path import is off when a database url is set", async () => {
+    const previous = process.env.DATABASE_URL
+    process.env.DATABASE_URL = "postgres://example.invalid/sanle"
+    try {
+      const dir = mkdtempSync(join(tmpdir(), "sanle-local-"))
+      const { db } = openDb(join(dir, "app.db"))
+      const res = await createApp(db).request("/api/import/local-pack", { method: "POST" })
+      expect(res.status).toBe(404)
+      rmSync(dir, { recursive: true, force: true })
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL
+      else process.env.DATABASE_URL = previous
+    }
   })
 })
 

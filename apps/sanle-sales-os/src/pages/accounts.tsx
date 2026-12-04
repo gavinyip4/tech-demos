@@ -94,7 +94,7 @@ export function AccountsPage() {
           </Link>
         ))}
       </div>
-      {list.data?.length === 0 && <p className="text-sm text-muted-foreground">没有符合条件的客户。真实数据需要先在本机运行导入。</p>}
+      {list.data?.length === 0 && <p className="text-sm text-muted-foreground">{origin === "sample" ? "演示里没有符合条件的客户。真实客户在右上角「已导入」，没有的话先到「数据」页上传。" : "已导入里还没有客户。到「数据」页上传秘鲁包和精简名单。"}</p>}
     </div>
   )
 }
