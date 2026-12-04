@@ -66,12 +66,19 @@ describe("production hosting routes", () => {
     expect(await res.text()).toContain("<div id=\"root\"></div>")
   })
 
-  test("host entry is root server.ts + vercel bunVersion (not export-default only)", () => {
+  test("host entry is root server.ts + vercel bun framework (not Vite-static)", () => {
     expect(existsSync(join(appRoot, "server.ts"))).toBe(true)
     const entry = readFileSync(join(appRoot, "server.ts"), "utf8")
     expect(entry.includes("Bun.serve")).toBe(true)
-    const vercel = JSON.parse(readFileSync(join(appRoot, "vercel.json"), "utf8")) as { bunVersion?: string }
+    // Bun.serve must run at load, not only after top-level await, or the host may miss the preset.
+    expect(entry.includes("await createFetch()")).toBe(false)
+    expect(entry.includes("const ready = createFetch()")).toBe(true)
+    const vercel = JSON.parse(readFileSync(join(appRoot, "vercel.json"), "utf8")) as {
+      bunVersion?: string
+      framework?: string
+    }
     expect(vercel.bunVersion).toBe("1.4.x")
+    expect(vercel.framework).toBe("bun")
     const pkg = JSON.parse(readFileSync(join(appRoot, "package.json"), "utf8")) as { scripts: { start: string } }
     expect(pkg.scripts.start).toBe("bun server.ts")
   })

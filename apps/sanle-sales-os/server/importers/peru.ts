@@ -10,6 +10,7 @@ import { parseSpec } from "../domain/account-intel"
 import { applyBundle } from "./apply"
 import { loadSheet } from "./excel"
 import { digits, namesMatch, normName, parseCsv } from "./names"
+import { importPeruScorecard, isPeruScorecardWorkbook } from "./peru-scorecard"
 import type { AccountIn, Bundle, IssueIn, PointIn, SourceIn } from "./types"
 
 type Dd = {
@@ -371,6 +372,21 @@ export async function buildPeruBundle(dir: string): Promise<Bundle> {
 }
 
 export async function importPeru(db: Db, dir: string) {
+  const ddPath = file(dir, "dd_results.json")
+  const listPath = file(dir, "潜在进口商核验名单")
+  if (!ddPath || !listPath) {
+    const scorecard = readdirSync(dir)
+      .filter((name) => name.toLowerCase().endsWith(".xlsx"))
+      .map((name) => join(dir, name))
+      .find((path) => {
+        try {
+          return isPeruScorecardWorkbook(path)
+        } catch {
+          return false
+        }
+      })
+    if (scorecard) return importPeruScorecard(db, scorecard)
+  }
   const bundle = await buildPeruBundle(dir)
   const applied = applyBundle(db, bundle, { adapter: "peru-2026-12", sourceDir: dir, dataOrigin: "real" })
   noteExpodeco(db, dir)

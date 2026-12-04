@@ -30,6 +30,7 @@ import { lookupLoading } from "./domain/quote"
 import { refreshResearch } from "./research-store"
 import { addManualOpportunity, connectorStatus, ingestInbound, listInbox, patchOpportunity } from "./inbound"
 import { accounts, deals, markets, orders, quotes, savedViews, settings, type OpportunityStage } from "./db/schema"
+import { importGlobalCrm, isGlobalCrmWorkbook } from "./importers/global-crm"
 import { importPeru } from "./importers/peru"
 import { importShortlist } from "./importers/shortlist"
 import { LOCAL_PACK_DIR, localPackAvailable, maxUploadBytes, unpackZips } from "./importers/upload"
@@ -349,9 +350,25 @@ export function createApp(db: Db) {
     const dir = await writeUpload(c)
     try {
       unpackZips(dir)
-      const file = findUploaded(dir, "开发信") ?? findUploaded(dir, "精简名单") ?? findUploaded(dir, ".xlsx")
-      if (!file) throw new HttpError("没有找到名单 xlsx。请上传工作表「开发信导入」的那个文件。", 400)
+      const file =
+        findUploaded(dir, "全球客户") ??
+        findUploaded(dir, "开发信") ??
+        findUploaded(dir, "精简名单") ??
+        findUploaded(dir, ".xlsx")
+      if (!file) throw new HttpError("没有找到名单 xlsx。可上传「开发信导入」精简名单，或带「客户总表」的全球客户总表。", 400)
+      if (isGlobalCrmWorkbook(file)) return c.json(importGlobalCrm(db, file))
       return c.json(importShortlist(db, file))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  app.post("/api/import/global", async (c) => {
+    const dir = await writeUpload(c)
+    try {
+      unpackZips(dir)
+      const file = findUploaded(dir, "全球客户") ?? findUploaded(dir, ".xlsx")
+      if (!file || !isGlobalCrmWorkbook(file)) throw new HttpError("没有找到带「客户总表」的全球客户 xlsx。", 400)
+      return c.json(importGlobalCrm(db, file))
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

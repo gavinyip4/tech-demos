@@ -11,7 +11,7 @@ type Report = {
 
 type Status = { realAccounts: number; sampleAccounts: number; localPack: boolean }
 
-type ShortlistResult = { markets: { code: string; nameZh: string; accounts: number; points: number }[] }
+type ShortlistResult = { markets: { code: string; nameZh: string; accounts: number; points: number; trades?: number }[] }
 type PeruResult = { accounts: number; points: number; trades: number; issues: number; shortlist: ShortlistResult | null }
 
 const SEV: Record<string, string> = { high: "高", medium: "中", low: "低", info: "说明" }
@@ -45,7 +45,15 @@ export function DataPage() {
       body.set("file", file)
       return upload<ShortlistResult>("/api/import/shortlist", body)
     },
-    onSuccess: (result) => done(result.markets.map((item) => `${item.nameZh} ${item.accounts} 家、${item.points} 个联系点`).join("；")),
+    onSuccess: (result) =>
+      done(
+        result.markets
+          .map((item) => {
+            const trades = typeof item.trades === "number" ? `、${item.trades} 条提单` : ""
+            return `${item.nameZh} ${item.accounts} 家、${item.points} 个联系点${trades}`
+          })
+          .join("；"),
+      ),
     onError: (err) => setError(failMessage(err, "上传失败")),
   })
 
@@ -80,8 +88,10 @@ export function DataPage() {
         <p className="text-sm text-muted-foreground">右上角「演示」是合成客户。「已导入」才是秘鲁、加纳、肯尼亚。上传成功后会自动切过去。系统不外发。</p>
       </div>
       <section className="space-y-3 rounded-xl border bg-card p-4">
-        <h2 className="text-sm font-semibold">加纳 / 肯尼亚精简名单</h2>
-        <p className="text-sm text-muted-foreground">选一个 xlsx：工作表名叫「开发信导入」。文件名里带「开发信」或「精简名单」。</p>
+        <h2 className="text-sm font-semibold">加纳 / 肯尼亚名单</h2>
+        <p className="text-sm text-muted-foreground">
+          精简名单：工作表「开发信导入」。或全球客户总表：工作表「客户总表」（可顺带导入加纳/肯尼亚交易明细）。文件名带「开发信」「精简名单」或「全球客户」均可。
+        </p>
         <label className="block text-sm">
           <input
             className="block w-full text-sm"
@@ -100,10 +110,8 @@ export function DataPage() {
         <h2 className="text-sm font-semibold">秘鲁包</h2>
         <p className="text-sm text-muted-foreground">可以一次选多个文件，也可以选一个 zip。zip 里如果同时有精简名单，会一起导入。</p>
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-          <li>dd_results.json</li>
-          <li>cleaned_records.csv</li>
-          <li>秘鲁_纤维水泥板_潜在进口商核验名单_2026-12.xlsx</li>
-          <li>秘鲁_联系方式交叉核验_2026-12.xlsx</li>
+          <li>完整包：dd_results.json、cleaned_records.csv、潜在进口商核验名单、联系方式交叉核验</li>
+          <li>或仅评分总表：模板重排版 xlsx（含「开发评分总表」）— 只入库客户与公开联系方式，无提单明细</li>
           <li>可选：crm_check.json、expodeco_2025.txt。不用传 pdf。</li>
         </ul>
         <label className="block text-sm">
