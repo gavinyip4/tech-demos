@@ -7,3 +7,4 @@ demo-selva,未核实,email,guess@example.com,unverified,演示用未核实,0,htt
 demo-drywall,项目,email,projects@example.com,verified,演示用公司入口,0,https://example.com,示例站,演示数据,0,2026-12-01
 demo-project,工程,email,ops@example.com,verified,演示用公司入口,0,https://example.com,示例站,演示数据,0,2026-12-01
 demo-replied,采购,email,reply@example.com,verified,演示用公司入口,0,https://example.com,示例站,已回复,0,2026-12-01
+demo-floor,品类,email,floors@example.com,probable,演示用较可能邮箱,0,https://example.com,示例站,演示数据,0,2026-12-01

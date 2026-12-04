@@ -21,6 +21,7 @@ import {
 } from "./actions"
 import type { Db } from "./db/client"
 import { lookupLoading } from "./domain/quote"
+import { refreshResearch } from "./research-store"
 import { deals, markets, orders, quotes, savedViews, settings } from "./db/schema"
 import { accountCards, accountDetail, dashboard, marketOverview, meta, orderWithIssues, qualityReport, todayQueue, type Origin } from "./queries"
 
@@ -142,6 +143,7 @@ export function createApp(db: Db) {
     return c.json(addContactPoint(db, c.req.param("id"), input))
   })
   app.post("/api/accounts/:id/enroll", (c) => c.json(enroll(db, c.req.param("id"))))
+  app.post("/api/accounts/:id/research/refresh", async (c) => c.json(await refreshResearch(db, c.req.param("id"))))
   app.patch("/api/tasks/:id", async (c) => {
     const patch = await body(c, z.object({ subject: z.string().optional(), body: z.string().optional(), checklist: z.record(z.string(), z.boolean()).optional() }))
     return c.json(patchTask(db, c.req.param("id"), patch))

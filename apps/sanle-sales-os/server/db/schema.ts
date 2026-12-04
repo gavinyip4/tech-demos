@@ -163,6 +163,27 @@ export const contactPoints = sqliteTable(
   ],
 )
 
+export const researchItems = sqliteTable(
+  "research_items",
+  {
+    id: id(),
+    accountId: text("account_id"),
+    marketCode: text("market_code").notNull(),
+    kind: text("kind").$type<"social" | "market" | "policy" | "company">().notNull(),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    impact: text("impact").$type<"利" | "弊" | "中性" | null>(),
+    confidence: text("confidence").$type<"可引" | "参考" | "存疑">().notNull(),
+    sourceLabel: text("source_label").notNull(),
+    sourceUrl: text("source_url"),
+    observedAt: text("observed_at").notNull(),
+    status: text("status").$type<"found" | "missing">().notNull().default("found"),
+    dataOrigin: text("data_origin").$type<"real" | "sample">().notNull().default("sample"),
+    importKey: text("import_key").notNull(),
+  },
+  (t) => [uniqueIndex("research_import").on(t.accountId, t.importKey), index("research_account").on(t.accountId)],
+)
+
 export const tradeRecords = sqliteTable(
   "trade_records",
   {

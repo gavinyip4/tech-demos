@@ -198,26 +198,53 @@ export type Hook = {
   sanle: string
   question: string
   emailLine: string
+  subject: string
+  followUp: string
+  closer?: string
+}
+
+const HOOK_RANK: Record<string, number> = {
+  "second-source": 100,
+  wet: 90,
+  retail: 80,
+  gap: 40,
+  flooring: 110,
+  size: 30,
+  facade: 20,
+}
+
+function sizePhrase(thicknesses: number[]): string | null {
+  const bits = thicknesses.slice(0, 3).map((n) => `${n} mm`)
+  if (!bits.length) return null
+  if (bits.length === 1) return bits[0]
+  if (bits.length === 2) return `${bits[0]} and ${bits[1]}`
+  return `${bits.slice(0, -1).join(", ")} and ${bits[bits.length - 1]}`
 }
 
 export function buildHooks(input: { productRoute: string; shipments: Shipment[]; today: string }): Hook[] {
   const rows = usableRows(input.shipments)
   const hooks: Hook[] = []
+  const floor = floorEvidence(input.productRoute, rows)
+  const thicknesses = [...new Set(rows.map((row) => row.thicknessMm).filter((n): n is number => n != null))].sort((a, b) => a - b)
+  const size = sizePhrase(thicknesses)
   const named = rows.filter((row) => row.exporter && row.exporter.toUpperCase() !== "UNKNOWN")
   const exporters = count(named.map((row) => row.exporter as string))
   if (exporters[0] && named.length >= 3 && exporters[0].count / named.length >= 0.7) {
     hooks.push({
       code: "second-source",
       title: "第二供应源",
-      pain: "样本里的出口商很集中。这只说明货从一家出去，不说明对方不满。",
+      pain: "货集中在一家工厂。可以谈备选，不要假装知道对方为什么没换。",
       evidence: `${named.length} 票有出口商名字，其中 ${exporters[0].count} 票是 ${exporters[0].name}。`,
       confidence: "可引",
-      sanle: "可以谈做备选工厂。交期天数【待业务确认】，信里不写天数。",
-      question: "If one mill is late, who do you call?",
-      emailLine: "A backup mill only matters when the first one is late. I will not guess your current terms.",
+      sanle: "做备选工厂，不要求换掉现有供应商。交期天数【待业务确认】，信里不写天数。",
+      question: size ? "Which of those thicknesses do you reorder most?" : "Which thickness do you reorder most?",
+      emailLine: size
+        ? `${size} flat sheets are what I can cover as a second mill. If your current plant is late on those, that is the only reason to add us. I am not asking you to drop them.`
+        : "If one mill covers your flat boards, a second plant helps when that mill is late. I am not asking you to drop them.",
+      subject: size ? `A second mill for ${size} boards` : "A second mill for your flat boards",
+      followUp: "a second mill for your flat boards",
     })
   }
-  const thicknesses = [...new Set(rows.map((row) => row.thicknessMm).filter((n): n is number => n != null))].sort((a, b) => a - b)
   if (thicknesses.length) {
     const hits = rows.filter((row) => row.thicknessMm != null).length
     hooks.push({
@@ -227,13 +254,15 @@ export function buildHooks(input: { productRoute: string; shipments: Shipment[];
       evidence: `${hits} 票货描读出厚度：${thicknesses.map((n) => `${n} mm`).join("、")}。读不出的票没有补数字。`,
       confidence: "可引",
       sanle: "三乐有对应厚度的规格书。这一步只对规格，不报价。",
-      question: "Which thickness do you replenish most?",
-      emailLine: `The thicknesses I can match are ${thicknesses.map((n) => `${n} mm`).join(" and ")}.`,
+      question: "Which thickness do you reorder most?",
+      emailLine: `${size} non-asbestos flat sheets are what I would match. I only need the one you reorder, not a catalogue.`,
+      subject: `${size} fibre cement boards`,
+      followUp: "the thickness you reorder",
     })
   }
   const dates = rows.map((row) => row.date).filter((d): d is string => !!d).sort()
   const last = dates[dates.length - 1]
-  if (last && dates.length >= 2) {
+  if (last && dates.length >= 2 && !floor.hit) {
     const days = Math.round((Date.parse(input.today) - Date.parse(last)) / 86400000)
     if (days >= 180) {
       hooks.push({
@@ -243,8 +272,10 @@ export function buildHooks(input: { productRoute: string; shipments: Shipment[];
         evidence: `上一票 ${last}，距 ${input.today} 有 ${days} 天。`,
         confidence: "参考",
         sanle: "知识库里 6/8 mm 有库存口径，对客前仍是【待业务确认】，信里不写天数。",
-        question: "Are you replenishing this quarter?",
-        emailLine: "Checking whether flat boards are still on your buy list.",
+        question: "Are you refilling stock this quarter?",
+        emailLine: "Flat-board buying goes quiet, then someone needs a container quickly. I would rather know now if you are refilling.",
+        subject: "Refilling fibre cement this quarter?",
+        followUp: "whether you are refilling this quarter",
       })
     }
   }
@@ -257,8 +288,27 @@ export function buildHooks(input: { productRoute: string; shipments: Shipment[];
       evidence: `路线含「零售」，${small.length} 票数量低于 1000 ${small[0]?.unit ?? ""}。`.trim(),
       confidence: "参考",
       sanle: "包装和厚度要跟现货一致。具体包装方式【待业务确认】。",
-      question: "Which pack size moves most in your stores?",
-      emailLine: "For store replenishment, the pack has to match what you already sell.",
+      question: "Which thickness and pack do the stores reorder?",
+      emailLine: size
+        ? `${size} only works on a shop floor if the pack matches the board already on the shelf. A different thickness comes straight back.`
+        : "A store reorder fails when the pack does not match the board already on the shelf.",
+      subject: "Same pack your stores already sell",
+      followUp: "the pack your stores already sell",
+    })
+  }
+  if (floor.hit) {
+    hooks.push({
+      code: "flooring",
+      title: "无机地板",
+      pain: "货描或路线指向地面。无机地板是相对 SPC 和瓷砖的另一种选择。知识库没有 SPC 缺陷对照，信里不写 SPC 的缺陷。",
+      evidence: floor.inText ? `货描里有地面材料：${floor.bits.join("、")}。` : "只有产品路线写了地面，货描没有写。",
+      confidence: floor.inText ? "参考" : "存疑",
+      sanle: "知识库 CN/09：锁扣悬浮安装，防水，A 级防火。相对瓷砖只取冰冷、易碎。耐磨转数和规格数字不写进信。",
+      question: "Is the floor you sell SPC, ceramic tile, or a wet-room floor?",
+      emailLine: "If the floor you buy is SPC or ceramic tile, inorganic flooring is the other option we make. It is a click-lock floor for rooms that stay wet. Ceramic is cold, and it chips.",
+      subject: "Inorganic flooring, beside SPC and tile",
+      followUp: "inorganic flooring beside SPC and tile",
+      closer: "Sanle also makes inorganic flooring. I will send one page on that floor, not a catalogue.",
     })
   }
   const wetHit = rows.some((row) => /湿区|bathroom|h[uú]medo|wet area/i.test(`${row.description} ${row.category}`)) || /湿区/.test(input.productRoute)
@@ -271,8 +321,10 @@ export function buildHooks(input: { productRoute: string; shipments: Shipment[];
       evidence: inText ? "货描或品类里出现湿区/浴室用语。" : "只有产品路线写了湿区，货描没有写。",
       confidence: inText ? "参考" : "存疑",
       sanle: "知识库：相对石膏板，纤维水泥板可用于湿区，并有 A1 防火、无石棉已列认证。不扩写未取得的认证。",
-      question: "Is this for a wet area, or a dry wall?",
-      emailLine: "If this is a wet-area board, gypsum is the wrong comparison.",
+      question: "Is the job a wet room, an exterior wall, or a dry partition?",
+      emailLine: "Plasterboard lets go once the wall stays wet. Fibre cement is the board we use in that room, and on an exposed wall.",
+      subject: "Where plasterboard is the wrong board",
+      followUp: "boards for wet rooms, where plasterboard fails",
     })
   }
   if (/外墙|facade|幕墙/i.test(input.productRoute) && !hooks.some((hook) => hook.code === "wet")) {
@@ -283,16 +335,34 @@ export function buildHooks(input: { productRoute: string; shipments: Shipment[];
       evidence: `产品路线：${input.productRoute}。货描没有单独写防火。`,
       confidence: "存疑",
       sanle: "外墙可讲耐候和已取得的 A1。信里先不写防火结论。",
-      question: "Is the board for facade, or for an indoor wall?",
-      emailLine: "I will not assume this is a facade job.",
+      question: "Is this cladding, or an indoor wall?",
+      emailLine: "Cladding and an indoor partition are different boards. I need to know which one you buy before I send a sheet.",
+      subject: "Cladding board, or an indoor sheet?",
+      followUp: "whether you buy cladding or an indoor sheet",
     })
   }
-  return hooks.slice(0, 3)
+  return hooks
+    .sort((a, b) => Number(a.confidence === "存疑") - Number(b.confidence === "存疑") || (HOOK_RANK[b.code] ?? 0) - (HOOK_RANK[a.code] ?? 0))
+    .slice(0, 3)
 }
 
-/** 信里只用可引或参考的钩子。存疑留在卡片上。 */
+/** 信里只用可引或参考里最锋利的一条。存疑留在卡片上。 */
 export function emailHook(hooks: Hook[]): Hook | null {
-  return hooks.find((hook) => hook.confidence !== "存疑") ?? null
+  return hooks
+    .filter((hook) => hook.confidence !== "存疑")
+    .sort((a, b) => (HOOK_RANK[b.code] ?? 0) - (HOOK_RANK[a.code] ?? 0))[0] ?? null
+}
+
+function floorEvidence(route: string, rows: Shipment[]): { hit: boolean; inText: boolean; bits: string[] } {
+  const bits = new Set<string>()
+  const text = rows.map((row) => `${row.description ?? ""} ${row.category ?? ""}`).join(" ")
+  if (/spc/i.test(text)) bits.add("SPC")
+  if (/瓷砖|ceramic tile|baldosa/i.test(text)) bits.add("瓷砖")
+  if (/无机地板|inorganic floor/i.test(`${route} ${text}`)) bits.add("无机地板")
+  if (/wet floor|piso h[uú]medo|潮湿地面/i.test(text)) bits.add("潮湿地面")
+  const inText = bits.size > 0 && (/spc|瓷砖|ceramic tile|baldosa|无机地板|inorganic floor|wet floor|piso h[uú]medo|潮湿地面/i.test(text))
+  const hit = inText || /无机地板|inorganic floor|spc|瓷砖/i.test(route)
+  return { hit, inText, bits: [...bits] }
 }
 
 function count(values: string[]): { name: string; count: number }[] {

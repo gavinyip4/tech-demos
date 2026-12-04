@@ -8,3 +8,4 @@ demo-logistics,Northline Forwarding（演示物流抬头）,D-1006,DEMO,物流�
 demo-drywall,Metro Drywall Demo（演示干墙公司）,D-1007,DEMO,干墙分销,6mm 平板,https://example.com,7 Example Blvd,演示城,A,A级,A优先,70,绿,演示数据：干墙渠道里的水泥板补充需求。,先分清备货还是项目。,,干墙,5,56000,110000,2026-07-19,2025-03-03,3,中国,4
 demo-project,Summit Projects Demo（演示工程公司）,D-1008,DEMO,工程承包,6/8mm 平板,https://example.com,8 Example Plaza,演示城,B,B级,B跟进,55,黄,演示数据：正在走 PI，清单里故意留了错误给校验演示。,先核对柜量和港口。,,项目,2,15000,30000,2025-09-09,2025-05-05,0,哥伦比亚,2
 demo-replied,Reply Example Co（演示已回复客户）,D-1009,DEMO,进口批发,6mm 平板,https://example.com,9 Example Lane,演示港,A,A级,A优先,72,绿,演示数据：客户已回复，节奏应停止。,24 小时内回规格问题。,,批发,4,64000,140000,2026-10-02,2025-10-02,4,中国,4
+demo-floor,Demo Floor Supply（演示地面材料）,D-1010,DEMO,地面材料分销,无机地板,https://example.com,10 Example Floor,演示城,B,B级,B跟进,58,黄,演示数据：货描里有 SPC 和瓷砖，用来看无机地板钩子。不是真实客户。,先问地面是 SPC、瓷砖，还是湿区地面。,,地面,2,0,0,2026-04-02,2025-08-01,0,中国,2

@@ -7,17 +7,32 @@ import { lintOutreach } from "./domain/outreach-lint"
 import { buildQuote } from "./domain/quote"
 import { buildHooks, emailHook, normalizeShipment, type Shipment } from "./domain/account-intel"
 import { draftCopy } from "./domain/templates"
+import { baseResearch, saveResearch } from "./research-store"
 import { importBundleDir } from "./importers/bundle"
-import { accounts, competitorPrices, contactPoints, contacts, deals, enrollments, interactions, orders, quotes, savedViews, settings, tasks, tradeRecords } from "./db/schema"
+import { accounts, competitorPrices, contactPoints, contacts, deals, enrollments, interactions, orders, quotes, researchItems, savedViews, settings, tasks, tradeRecords } from "./db/schema"
 
 export function ensureSeed(db: Db) {
   ensureBase(db)
   const version = db.select().from(settings).where(eq(settings.key, "demoBriefVersion")).get()
-  if (version?.value === "4") return
+  if (version?.value === "7") return
+  if (version?.value === "4" || version?.value === "5" || version?.value === "6") {
+    importBundleDir(db, resolve(ROOT, "sample-data/demo"), "sample")
+    rewriteSampleDrafts(db)
+    ensureFloorTask(db)
+    seedSampleResearch(db)
+    setDemoVersion(db, "7")
+    return
+  }
   wipeSample(db)
   importBundleDir(db, resolve(ROOT, "sample-data/demo"), "sample")
   seedWorkflow(db)
-  db.insert(settings).values({ key: "demoBriefVersion", value: "4" }).onConflictDoUpdate({ target: settings.key, set: { value: "4" } }).run()
+  ensureFloorTask(db)
+  seedSampleResearch(db)
+  setDemoVersion(db, "7")
+}
+
+function setDemoVersion(db: Db, value: string) {
+  db.insert(settings).values({ key: "demoBriefVersion", value }).onConflictDoUpdate({ target: settings.key, set: { value } }).run()
 }
 
 function wipeSample(db: Db) {
@@ -31,6 +46,7 @@ function wipeSample(db: Db) {
     db.delete(interactions).where(inArray(interactions.accountId, ids)).run()
     db.delete(contactPoints).where(inArray(contactPoints.accountId, ids)).run()
     db.delete(contacts).where(inArray(contacts.accountId, ids)).run()
+    db.delete(researchItems).where(inArray(researchItems.accountId, ids)).run()
     db.delete(accounts).where(inArray(accounts.id, ids)).run()
   }
   db.delete(tradeRecords).where(eq(tradeRecords.marketCode, "DEMO")).run()
@@ -78,7 +94,7 @@ function seedWorkflow(db: Db) {
       thicknessMm: row.thicknessMm, lengthMm: row.lengthMm, widthMm: row.widthMm,       isTarget: row.isTarget, anomaly: row.anomaly, dischargePort: row.dischargePort,
     })).map((row) => normalizeShipment(row as Shipment))
     const hook = emailHook(buildHooks({ productRoute: account.productRoute, shipments, today }))
-    const draft = draftCopy({ step, channel, company: account.name, market: "your market", productRoute: account.productRoute, signature, hookLine: hook?.emailLine, question: hook?.question })
+    const draft = draftCopy({ step, channel, company: account.name, market: "your market", productRoute: account.productRoute, signature, hookLine: hook?.emailLine, question: hook?.question, subjectLine: hook?.subject, followUp: hook?.followUp, closer: hook?.closer })
     return { ...draft, lint: lintOutreach({ subject: draft.subject, body: draft.body, channel }) }
   }
 
@@ -131,4 +147,112 @@ function seedWorkflow(db: Db) {
 
   db.insert(savedViews).values({ name: "先看 A 类", page: "accounts", filters: { tier: "A" } }).run()
   db.insert(interactions).values({ accountId: harbor.id, type: "import", direction: "internal", summary: "演示数据导入。内部查重仍是待查。", actor: "系统" }).run()
+}
+
+function ensureFloorTask(db: Db) {
+  const account = db.select().from(accounts).all().find((row) => row.importKey === "demo-floor")
+  if (!account) return
+  if (db.select().from(tasks).all().some((task) => task.accountId === account.id && task.type === "outreach")) return
+  const today = todayStr()
+  const signature = String(db.select().from(settings).where(eq(settings.key, "signature")).get()?.value ?? "")
+  const shipments: Shipment[] = db.select().from(tradeRecords).where(eq(tradeRecords.accountId, account.id)).all().map((row) => normalizeShipment({
+    date: row.date, exporter: row.exporter, origin: row.origin, description: row.description, category: row.category,
+    qty: row.qty, unit: row.unit, amountUsd: row.amountUsd, unitPriceUsd: row.unitPriceUsd, tradeTerm: row.tradeTerm,
+    thicknessMm: row.thicknessMm, lengthMm: row.lengthMm, widthMm: row.widthMm, isTarget: row.isTarget, anomaly: row.anomaly, dischargePort: row.dischargePort,
+  }))
+  const hook = emailHook(buildHooks({ productRoute: account.productRoute, shipments, today }))
+  const draft = draftCopy({ step: "S1", channel: "email", company: account.name, market: "your market", productRoute: account.productRoute, signature, hookLine: hook?.emailLine, question: hook?.question, subjectLine: hook?.subject, followUp: hook?.followUp, closer: hook?.closer })
+  const enr = db.insert(enrollments).values({ accountId: account.id, cadenceId: "cadence-default", ownerId: "owner-gavin", status: "active", currentStep: 1, nextDueDate: today }).returning().get()
+  db.insert(tasks).values({ type: "outreach", title: `S1 · 邮件 · ${account.name}`, accountId: account.id, enrollmentId: enr.id, contactPointId: point(db, account.id, "email")?.id, stepNo: 1, label: "S1", channel: "email", dueDate: today, status: "pending_approval", subject: draft.subject, body: draft.body, lint: lintOutreach({ subject: draft.subject, body: draft.body, channel: "email" }), checklist: { address: false, kb: false, hook: false, question: false }, ownerId: "owner-gavin" }).run()
+}
+
+function rewriteSampleDrafts(db: Db) {
+  const today = todayStr()
+  const signature = String(db.select().from(settings).where(eq(settings.key, "signature")).get()?.value ?? "")
+  const sample = new Set(db.select().from(accounts).all().filter((row) => row.dataOrigin === "sample").map((row) => row.id))
+  for (const task of db.select().from(tasks).all()) {
+    if (!sample.has(task.accountId) || task.type !== "outreach") continue
+    if (task.label !== "S1" && task.label !== "S2" && task.label !== "S3") continue
+    if (task.status !== "pending_approval" && task.status !== "approved" && task.status !== "copied") continue
+    const account = db.select().from(accounts).where(eq(accounts.id, task.accountId)).get()
+    if (!account) continue
+    const shipments: Shipment[] = db.select().from(tradeRecords).where(eq(tradeRecords.accountId, account.id)).all().map((row) => normalizeShipment({
+      date: row.date, exporter: row.exporter, origin: row.origin, description: row.description, category: row.category,
+      qty: row.qty, unit: row.unit, amountUsd: row.amountUsd, unitPriceUsd: row.unitPriceUsd, tradeTerm: row.tradeTerm,
+      thicknessMm: row.thicknessMm, lengthMm: row.lengthMm, widthMm: row.widthMm, isTarget: row.isTarget, anomaly: row.anomaly, dischargePort: row.dischargePort,
+    }))
+    const hook = emailHook(buildHooks({ productRoute: account.productRoute, shipments, today }))
+    const channel = task.channel === "whatsapp" ? "whatsapp" : "email"
+    const draft = draftCopy({ step: task.label, channel, company: account.name, market: "your market", productRoute: account.productRoute, signature, hookLine: hook?.emailLine, question: hook?.question, subjectLine: hook?.subject, followUp: hook?.followUp, closer: hook?.closer })
+    const reset = task.status === "approved" || task.status === "copied"
+    db.update(tasks).set({
+      subject: draft.subject,
+      body: draft.body,
+      lint: lintOutreach({ subject: draft.subject, body: draft.body, channel }),
+      status: reset ? "pending_approval" : task.status,
+      approvedBy: reset ? null : task.approvedBy,
+      approvedAt: reset ? null : task.approvedAt,
+      checklist: reset ? { address: false, kb: false, hook: false, question: false } : task.checklist,
+    }).where(eq(tasks.id, task.id)).run()
+  }
+}
+
+function seedSampleResearch(db: Db) {
+  const today = todayStr()
+  for (const account of db.select().from(accounts).all().filter((row) => row.dataOrigin === "sample")) {
+    const items = baseResearch(account.marketCode, today)
+    items.push({
+      importKey: "social:website",
+      kind: "social",
+      title: "官网",
+      summary: "演示站。刷新研究时不访问外网，也不当作正在监控。",
+      impact: null,
+      confidence: "存疑",
+      sourceLabel: "合成演示",
+      sourceUrl: account.website,
+      observedAt: today,
+      status: "found",
+    })
+    if (account.importKey === "demo-harbor") {
+      items.push(
+        {
+          importKey: "company:branch",
+          kind: "company",
+          title: "演示城仓库",
+          summary: "合成卡片：2026 年演示数据里写了一间新仓库。不是公开新闻，不能当事实引用。",
+          impact: "利",
+          confidence: "存疑",
+          sourceLabel: "合成演示",
+          sourceUrl: null,
+          observedAt: "2026-06-01",
+          status: "found",
+        },
+        {
+          importKey: "company:hiring",
+          kind: "company",
+          title: "招聘",
+          summary: "未找到公开招聘页。没有登录招聘网站。",
+          impact: null,
+          confidence: "存疑",
+          sourceLabel: "本次没有公开页",
+          sourceUrl: null,
+          observedAt: today,
+          status: "missing",
+        },
+        {
+          importKey: "company:expodeco",
+          kind: "company",
+          title: "Expodeco",
+          summary: "未找到。演示公司不在展会名录里。",
+          impact: null,
+          confidence: "存疑",
+          sourceLabel: "合成演示",
+          sourceUrl: null,
+          observedAt: today,
+          status: "missing",
+        },
+      )
+    }
+    saveResearch(db, account, items)
+  }
 }

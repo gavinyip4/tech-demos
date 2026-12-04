@@ -338,6 +338,9 @@ function draftFor(db: Db, account: { id: string; name: string; marketCode: strin
     signature: setting(db, "signature", ""),
     hookLine: hook?.emailLine,
     question: hook?.question,
+    subjectLine: hook?.subject,
+    followUp: hook?.followUp,
+    closer: hook?.closer,
   })
 }
 

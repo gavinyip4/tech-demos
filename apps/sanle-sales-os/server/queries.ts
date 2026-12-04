@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm"
 import type { Db } from "./db/client"
-import { buildHooks, chinaPrices, normalizeShipment, researchBrief, type Shipment } from "./domain/account-intel"
+import { buildHooks, chinaPrices, emailHook, normalizeShipment, researchBrief, type Shipment } from "./domain/account-intel"
+import { competitorShift } from "./domain/research"
 import { suggestChannel } from "./domain/cadence"
 import { hasErrors, lintOutreach } from "./domain/outreach-lint"
 import { todayStr } from "./domain/dates"
@@ -19,6 +20,7 @@ import {
   orders,
   owners,
   quotes,
+  researchItems,
   savedViews,
   settings,
   tasks,
@@ -131,6 +133,8 @@ export function accountDetail(db: Db, id: string) {
     research: researchBrief({ name: row.name, shipments: trades.map(asShipment), today: todayStr() }),
     hooks: buildHooks({ productRoute: row.productRoute, shipments: trades.map(asShipment), today: todayStr() }),
     chinaPrices: chinaPrices(trades.map(asShipment)),
+    researchItems: db.select().from(researchItems).where(eq(researchItems.accountId, id)).all().sort((a, b) => b.observedAt.localeCompare(a.observedAt)),
+    competitors: competitorShift(trades.map(asShipment), todayStr()),
   }
 }
 
@@ -187,7 +191,7 @@ export function todayQueue(db: Db, origin: Origin) {
         ? suggestChannel({ channel: t.channel === "whatsapp" ? "whatsapp" : "email", label: t.label ?? "" }, mine)
         : { channel: null, reason: t.type === "channel_check" ? "S1 已发出仍无回复。先打电话或用 WhatsApp 核对是否收到，这一步不发信。" : "" }
       const shipments = trades.filter((row) => row.accountId === t.accountId).map(asShipment)
-      const hook = buildHooks({ productRoute: account?.productRoute ?? "", shipments, today }).find((item) => item.confidence !== "存疑")
+      const hook = emailHook(buildHooks({ productRoute: account?.productRoute ?? "", shipments, today }))
       const lint = t.type === "outreach" ? lintOutreach({ subject: t.subject, body: t.body ?? "", channel: t.channel === "whatsapp" ? "whatsapp" : "email" }) : []
       const noReply = t.type === "channel_check" || (t.label != null && t.label !== "S1")
       return {
@@ -199,6 +203,8 @@ export function todayQueue(db: Db, origin: Origin) {
         confidence: point?.confidence ?? null,
         channelReason: advice.reason,
         hookTitle: hook?.title ?? null,
+        hookConfidence: hook?.confidence ?? null,
+        hookEvidence: hook?.evidence ?? null,
         priceClear: hasErrors(lint) === 0,
         noReply,
       }

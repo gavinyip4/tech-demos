@@ -30,9 +30,12 @@ type Detail = {
   stats: { usd: number; kg: number; records: number; chinaRecords: number; origins: string[]; lastDate: string | null } | null
   research: { facts: { label: string; value: string }[]; narrative: string; gaps: string[] }
   hooks: { code: string; title: string; pain: string; evidence: string; confidence: string; sanle: string; question: string }[]
+  researchItems: { id: string; kind: string; title: string; summary: string; impact: string | null; confidence: string; sourceLabel: string; sourceUrl: string | null; observedAt: string; status: string; dataOrigin: string }[]
+  competitors: { note: string; moves: { name: string; recentCount: number; priorCount: number; recentShare: number | null; priorShare: number | null }[] }
 }
 
 const KIND: Record<string, string> = { email: "邮箱", phone: "电话", whatsapp: "WhatsApp", web: "网页" }
+const KIND_NOTE: Record<string, string> = { social: "社媒", market: "国别", policy: "政策", company: "公司" }
 
 export function AccountPage() {
   const { id = "" } = useParams()
@@ -44,6 +47,10 @@ export function AccountPage() {
   })
   const enroll = useMutation({
     mutationFn: () => api(`/api/accounts/${id}/enroll`, { method: "POST" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["account", id] }),
+  })
+  const refresh = useMutation({
+    mutationFn: () => api(`/api/accounts/${id}/research/refresh`, { method: "POST" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["account", id] }),
   })
   const row = detail.data
@@ -143,6 +150,55 @@ export function AccountPage() {
             {row.research.gaps.map((gap) => <li key={gap}>缺口 · {gap}</li>)}
           </ul>
         )}
+      </section>
+      <section className="rounded-xl border bg-card p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-sm font-medium">情报</h2>
+          <Button variant="outline" onClick={() => refresh.mutate()} disabled={refresh.isPending}>{refresh.isPending ? "正在看官网…" : "刷新研究"}</Button>
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground">每条都带来源和日期。演示卡片不是监控。刷新只打开客户档案里的真实官网，打不开就记未找到。</p>
+        <div className="mt-4 grid gap-4 lg:grid-cols-[220px_1fr]">
+          <ol className="space-y-3 border-l pl-3">
+            {row.researchItems.map((item) => (
+              <li key={item.id}>
+                <div className="text-xs text-muted-foreground">{item.observedAt}</div>
+                <div className="text-sm">{item.title}</div>
+              </li>
+            ))}
+            {row.researchItems.length === 0 && <li className="text-sm text-muted-foreground">还没有情报卡片。点刷新研究生成。</li>}
+          </ol>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {row.researchItems.map((item) => (
+              <article key={`${item.id}-card`} className="rounded-lg border p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-muted-foreground">{KIND_NOTE[item.kind] ?? item.kind}</span>
+                  <h3 className="text-sm font-medium">{item.title}</h3>
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{item.status === "missing" ? "未找到" : item.confidence}</span>
+                  {item.impact && <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{item.impact}</span>}
+                  {item.dataOrigin === "sample" && <span className="rounded-full bg-muted px-2 py-0.5 text-xs">演示</span>}
+                </div>
+                <p className="mt-2 text-sm leading-6">{item.summary}</p>
+                <p className="mt-2 text-xs text-muted-foreground">{item.observedAt} · {item.sourceLabel}</p>
+                {item.sourceUrl && <p className="mt-1 break-all text-xs text-muted-foreground">{item.sourceUrl}</p>}
+              </article>
+            ))}
+          </div>
+        </div>
+        <div className="mt-4 rounded-lg bg-muted p-3">
+          <h3 className="text-sm font-medium">进口结构里的竞品</h3>
+          <p className="mt-1 text-xs text-muted-foreground">{row.competitors.note}</p>
+          <div className="mt-3 h-40">
+            <ResponsiveContainer width="100%" height={150}>
+              <BarChart data={row.competitors.moves.map((move) => ({ name: move.name, 近两年: move.recentCount, 更早: move.priorCount }))}>
+                <XAxis dataKey="name" fontSize={12} />
+                <YAxis allowDecimals={false} fontSize={12} />
+                <Tooltip />
+                <Bar dataKey="近两年" fill="var(--color-chart-1)" radius={4} />
+                <Bar dataKey="更早" fill="var(--color-chart-2)" radius={4} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
       </section>
       <section className="rounded-xl border bg-card p-4">
         <h2 className="text-sm font-medium">痛点与开发钩子</h2>

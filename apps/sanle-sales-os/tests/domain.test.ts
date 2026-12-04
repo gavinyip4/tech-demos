@@ -9,7 +9,8 @@ import { hasErrors, lintOutreach } from "../server/domain/outreach-lint"
 import { validateOrder } from "../server/domain/order-validation"
 import { priorityOf } from "../server/domain/priority"
 import { buildQuote, lookupLoading } from "../server/domain/quote"
-import { buildHooks, chinaPrices, parseSpec, researchBrief } from "../server/domain/account-intel"
+import { buildHooks, chinaPrices, emailHook, parseSpec, researchBrief } from "../server/domain/account-intel"
+import { competitorShift } from "../server/domain/research"
 import { draftCopy } from "../server/domain/templates"
 import { openDb } from "../server/db/client"
 import { importBundleDir } from "../server/importers/bundle"
@@ -116,10 +117,66 @@ describe("account intel", () => {
     expect(hooks.some((hook) => hook.code === "size")).toBe(true)
     const brief = researchBrief({ name: "Demo Harbor", shipments: rows, today: "2026-12-03" })
     expect(brief.narrative.startsWith("待核实")).toBe(true)
-    const draft = draftCopy({ step: "S1", channel: "email", company: "Demo Harbor Boards（演示）", market: "your market", productRoute: "4/6mm 平板", signature: "Gavin\nSanle Group", hookLine: hooks[0].emailLine, question: hooks[0].question })
-    expect(draft.body).toContain(hooks[0].question)
+    const chosen = emailHook(hooks)
+    expect(chosen?.code).toBe("second-source")
+    const draft = draftCopy({ step: "S1", channel: "email", company: "Demo Harbor Boards（演示海湾建材）", market: "your market", productRoute: "4/6mm 平板", signature: "Gavin\nSanle Group", hookLine: chosen?.emailLine, question: chosen?.question, subjectLine: chosen?.subject, followUp: chosen?.followUp })
+    expect(draft.body).toContain("Dear Demo Harbor team")
+    expect(draft.body).toContain(chosen?.question)
+    expect(draft.body).not.toContain("1)")
+    expect(draft.body.toLowerCase()).not.toContain("i will not guess")
     expect(draft.body.toLowerCase()).not.toContain("fob")
     expect(draft.body.toLowerCase()).not.toContain("bill of lading")
+  })
+
+  test("retail outranks size and a doubtful facade stays off the email", () => {
+    const retail = buildHooks({
+      productRoute: "零售补货",
+      shipments: [ship({ thicknessMm: 8, qty: 600, description: "8mm retail pack" }), ship({ thicknessMm: 6, qty: 400, description: "6mm retail pack" })],
+      today: "2026-12-03",
+    })
+    expect(emailHook(retail)?.code).toBe("retail")
+    const facade = buildHooks({
+      productRoute: "外墙板",
+      shipments: [ship({ exporter: "Example Facade", origin: "智利", description: "facade board", thicknessMm: null, category: "外墙板" })],
+      today: "2026-12-03",
+    })
+    expect(facade.some((hook) => hook.code === "facade" && hook.confidence === "存疑")).toBe(true)
+    expect(emailHook(facade)?.code).not.toBe("facade")
+  })
+
+  test("inorganic flooring is offered only when the shipment says so", () => {
+    const hooks = buildHooks({
+      productRoute: "无机地板",
+      shipments: [ship({ description: "SPC flooring for a wet floor", category: "无机地板", thicknessMm: null, amountUsd: 0, unitPriceUsd: null })],
+      today: "2026-12-03",
+    })
+    const chosen = emailHook(hooks)
+    expect(chosen?.code).toBe("flooring")
+    expect(chosen?.emailLine.toLowerCase()).toContain("spc")
+    expect(chosen?.emailLine.toLowerCase()).toContain("ceramic")
+    expect(chosen?.emailLine).not.toMatch(/4000|ENF|1\.6/)
+    const draft = draftCopy({ step: "S1", channel: "email", company: "Demo Floor Supply（演示地面材料）", market: "your market", productRoute: "无机地板", signature: "Gavin\nSanle Group", hookLine: chosen?.emailLine, question: chosen?.question, subjectLine: chosen?.subject, closer: chosen?.closer })
+    expect(draft.body).toContain("inorganic flooring")
+    expect(draft.body).not.toContain("fibre cement boards")
+    expect(buildHooks({ productRoute: "4/6mm 平板", shipments: [ship({})], today: "2026-12-03" }).some((hook) => hook.code === "flooring")).toBe(false)
+    const routeOnly = buildHooks({ productRoute: "无机地板", shipments: [ship({ description: "flat board" })], today: "2026-12-03" })
+    expect(routeOnly.find((hook) => hook.code === "flooring")?.confidence).toBe("存疑")
+    expect(emailHook(routeOnly)?.code).not.toBe("flooring")
+  })
+
+  test("share change needs two named mills", () => {
+    const rows = [
+      ship({ date: "2026-08-06" }),
+      ship({ date: "2025-05-02" }),
+      ship({ date: "2024-11-01" }),
+      ship({ date: "2024-03-01", exporter: "Other Mill Demo" }),
+    ]
+    const shift = competitorShift(rows, "2026-12-03")
+    const example = shift.moves.find((row) => row.name === "Example Mill")
+    const other = shift.moves.find((row) => row.name === "Other Mill Demo")
+    expect(example?.recentShare).toBe(1)
+    expect(other?.priorShare).toBe(0.5)
+    expect(other?.recentCount).toBe(0)
   })
 })
 

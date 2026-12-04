@@ -26,6 +26,8 @@ type Task = {
   confidence: string | null
   channelReason: string
   hookTitle: string | null
+  hookConfidence: string | null
+  hookEvidence: string | null
   priceClear: boolean
   noReply: boolean
 }
@@ -168,7 +170,8 @@ function PaneInner(props: {
             <ul className="mt-2 space-y-1">
               <li>联系点：{CONF[task.confidence ?? ""] ?? "没有联系点"}。只有已核实或较可能才能批准。</li>
               <li>渠道：{task.channelReason}</li>
-              <li>钩子：{task.hookTitle ? `内部钩子是「${task.hookTitle}」。信里只留一句，不提提单。` : "没有可写进信的钩子，只问一个问题。"}</li>
+              <li>钩子：{task.hookTitle ? `内部钩子是「${task.hookTitle}」（${task.hookConfidence ?? "未标"}）。信里只留一句，不提提单。` : "没有可写进信的钩子，只问一个问题。"}</li>
+              {task.hookEvidence && <li>证据：{task.hookEvidence}</li>}
               <li>价格：{task.priceClear ? "规则检查没有看到价格、FOB 或交期。" : "文案里还有价格或条款，不能批准。"}</li>
               {task.noReply && <li>无回复：这一步是 S1 之后的跟进。先核对是否收到，再考虑下一封。逾期会留在队列里。</li>}
             </ul>

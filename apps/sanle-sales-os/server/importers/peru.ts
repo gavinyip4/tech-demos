@@ -1,6 +1,9 @@
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
+import { eq } from "drizzle-orm"
 import type { Db } from "../db/client"
+import { accounts } from "../db/schema"
+import { baseResearch, nameInText, saveResearch } from "../research-store"
 import type { AccountStats, Confidence, Light, Tier } from "../db/schema"
 import { parseSpec } from "../domain/account-intel"
 import { applyBundle } from "./apply"
@@ -366,5 +369,38 @@ export async function buildPeruBundle(dir: string): Promise<Bundle> {
 
 export async function importPeru(db: Db, dir: string) {
   const bundle = await buildPeruBundle(dir)
-  return { ...applyBundle(db, bundle, { adapter: "peru-2026-12", sourceDir: dir, dataOrigin: "real" }), issues: bundle.issues.length, points: bundle.points.length, trades: bundle.trades.length, accounts: bundle.accounts.length }
+  const applied = applyBundle(db, bundle, { adapter: "peru-2026-12", sourceDir: dir, dataOrigin: "real" })
+  noteExpodeco(db, dir)
+  return { ...applied, issues: bundle.issues.length, points: bundle.points.length, trades: bundle.trades.length, accounts: bundle.accounts.length }
+}
+
+function noteExpodeco(db: Db, dir: string) {
+  const names = readdirSync(dir)
+  const txtName = names.find((name) => /expodeco/i.test(name) && name.endsWith(".txt"))
+  const pdfName = names.find((name) => /expodeco/i.test(name) && name.endsWith(".pdf"))
+  const text = txtName ? readFileSync(join(dir, txtName), "utf8") : ""
+  const today = new Date().toISOString().slice(0, 10)
+  const year = txtName?.match(/20\d{2}/)?.[0]
+  for (const account of db.select().from(accounts).where(eq(accounts.marketCode, "PE")).all()) {
+    const hit = text ? nameInText(text, account.name) : false
+    saveResearch(db, account, [
+      ...baseResearch("PE", today),
+      {
+        importKey: "company:expodeco",
+        kind: "company",
+        title: "Expodeco",
+        summary: hit
+          ? `公司名出现在 ${txtName}。这只说明名字在名录文本里，不是参展证明。`
+          : txtName
+            ? `未找到。${txtName} 里没有这个公司名。${pdfName ? `${pdfName} 没有解析成文本。` : ""}`
+            : "未找到。上传目录里没有可检索的 Expodeco 文本。",
+        impact: hit ? "中性" : null,
+        confidence: hit ? "参考" : "存疑",
+        sourceLabel: txtName ? `${txtName}（文件名年份，不是核验日）` : "没有 Expodeco 文本",
+        sourceUrl: null,
+        observedAt: year ? `${year}-08-20` : today,
+        status: hit ? "found" : "missing",
+      },
+    ])
+  }
 }
