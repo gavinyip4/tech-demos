@@ -6,6 +6,7 @@ import { dedupeAccounts, listDuplicateGroups } from "../importers/dedupe"
 import { importGlobalCrm, isGlobalCrmWorkbook } from "../importers/global-crm"
 import { importPeru } from "../importers/peru"
 import { importShortlist } from "../importers/shortlist"
+import { applyVerifiedContacts } from "../importers/verified-contacts"
 
 const [cmd, dir] = process.argv.slice(2)
 if (!cmd || (cmd !== "dedupe" && !dir)) {
@@ -45,5 +46,20 @@ if (cmd === "peru") {
 } else {
   console.error("未知命令")
   process.exit(1)
+}
+if (cmd !== "dedupe" || process.argv.includes("--apply")) {
+  const applied = applyVerifiedContacts(opened.db)
+  console.log(
+    JSON.stringify({
+      verifiedContacts: {
+        matchedAccounts: applied.matchedAccounts,
+        inserted: applied.inserted,
+        updated: applied.updated,
+        unchanged: applied.unchanged,
+        keptManual: applied.keptManual,
+        unmatched: applied.unmatched.map((row) => `${row.marketCode}:${row.name}`),
+      },
+    }),
+  )
 }
 await saveSqliteSnapshot(opened.path, opened.sqlite)

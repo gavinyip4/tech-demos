@@ -10,6 +10,7 @@ import { z } from "zod"
 import {
   addCompetitor,
   addContactPoint,
+  updateContactPoint,
   approveTask,
   auditsFor,
   completeTask,
@@ -34,6 +35,7 @@ import { dedupeAccounts, listDuplicateGroups } from "./importers/dedupe"
 import { importGlobalCrm, isGlobalCrmWorkbook } from "./importers/global-crm"
 import { importPeru } from "./importers/peru"
 import { importShortlist } from "./importers/shortlist"
+import { applyVerifiedContacts } from "./importers/verified-contacts"
 import { LOCAL_PACK_DIR, localPackAvailable, maxUploadBytes, unpackZips } from "./importers/upload"
 import { accountCards, accountDetail, dashboard, marketOverview, meta, orderWithIssues, qualityReport, todayQueue, type Origin } from "./queries"
 
@@ -203,6 +205,15 @@ export function createApp(db: Db) {
       note: z.string().optional(),
     }))
     return c.json(addContactPoint(db, c.req.param("id"), input))
+  })
+  app.patch("/api/accounts/:id/contacts/:pointId", async (c) => {
+    const input = await body(c, z.object({
+      kind: z.enum(["email", "phone", "whatsapp", "web"]),
+      value: z.string(),
+      confidence: z.enum(["verified", "probable", "unverified"]),
+      note: z.string().optional(),
+    }))
+    return c.json(updateContactPoint(db, c.req.param("id"), c.req.param("pointId"), input))
   })
   app.post("/api/accounts/:id/enroll", (c) => c.json(enroll(db, c.req.param("id"))))
   app.post("/api/accounts/:id/research/refresh", async (c) => c.json(await refreshResearch(db, c.req.param("id"))))
@@ -376,7 +387,9 @@ export function createApp(db: Db) {
     const input = await body(c, z.object({ confirm: z.literal(true) }))
     if (!input.confirm) throw new HttpError("需要确认后才能去重", 400)
     try {
-      return c.json(dedupeAccounts(db, { dryRun: false, origin: "real" }))
+      const result = dedupeAccounts(db, { dryRun: false, origin: "real" })
+      applyVerifiedContacts(db)
+      return c.json(result)
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err)
       if (/UNIQUE constraint|unique/i.test(raw)) throw new HttpError("去重失败：唯一键冲突，请刷新页面后再试", 409)
@@ -394,8 +407,9 @@ export function createApp(db: Db) {
         findUploaded(dir, "精简名单") ??
         findUploaded(dir, ".xlsx")
       if (!file) throw new HttpError("没有找到名单 xlsx。可上传「开发信导入」精简名单，或带「客户总表」的全球客户总表。", 400)
-      if (isGlobalCrmWorkbook(file)) return c.json(importGlobalCrm(db, file))
-      return c.json(importShortlist(db, file))
+      const result = isGlobalCrmWorkbook(file) ? importGlobalCrm(db, file) : importShortlist(db, file)
+      applyVerifiedContacts(db)
+      return c.json(result)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -406,7 +420,9 @@ export function createApp(db: Db) {
       unpackZips(dir)
       const file = findUploaded(dir, "全球客户") ?? findUploaded(dir, ".xlsx")
       if (!file || !isGlobalCrmWorkbook(file)) throw new HttpError("没有找到带「客户总表」的全球客户 xlsx。", 400)
-      return c.json(importGlobalCrm(db, file))
+      const result = importGlobalCrm(db, file)
+      applyVerifiedContacts(db)
+      return c.json(result)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -418,6 +434,7 @@ export function createApp(db: Db) {
       const result = await importPeru(db, dir)
       const shortFile = findUploaded(dir, "开发信") ?? findUploaded(dir, "精简名单")
       const shortlist = shortFile ? importShortlist(db, shortFile) : null
+      applyVerifiedContacts(db)
       return c.json({ accounts: result.accounts, points: result.points, trades: result.trades, issues: result.issues, shortlist })
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -428,6 +445,7 @@ export function createApp(db: Db) {
     const peru = await importPeru(db, LOCAL_PACK_DIR)
     const shortFile = findUploaded(LOCAL_PACK_DIR, "开发信")
     const shortlist = shortFile ? importShortlist(db, shortFile) : null
+    applyVerifiedContacts(db)
     return c.json({
       accounts: peru.accounts,
       points: peru.points,
@@ -436,6 +454,7 @@ export function createApp(db: Db) {
       shortlist,
     })
   })
+  app.post("/api/import/verified-contacts", (c) => c.json(applyVerifiedContacts(db)))
   app.patch("/api/settings", async (c) => {
     const input = await body(c, z.object({ key: z.enum(["marginFloorPct", "replySlaDays", "signature"]), value: z.union([z.string(), z.number()]) }))
     db.update(settings).set({ value: input.value }).where(eq(settings.key, input.key)).run()

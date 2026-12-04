@@ -6,6 +6,7 @@ import { safeReason } from "./db/safe-log"
 import { restoreSqliteSnapshot, saveSqliteSnapshot } from "./db/snapshot"
 import { createApp } from "./routes"
 import { ensureSeed } from "./seed"
+import { applyVerifiedContacts } from "./importers/verified-contacts"
 
 /** 秘鲁包多文件合计可到数十 MB；导入解析也可能超过默认空闲超时。 */
 export const maxUpload = 100 * 1024 * 1024
@@ -29,7 +30,7 @@ async function bootAt(path: string) {
   await restoreSqliteSnapshot(path)
   try {
     const opened = openDb(path)
-    ensureSeed(opened.db)
+    finishBoot(opened.db)
     await saveSqliteSnapshot(path, opened.sqlite)
     return opened
   } catch (err) {
@@ -37,9 +38,18 @@ async function bootAt(path: string) {
     console.error("sqlite file rejected:", safeReason(err))
     discardSqliteFiles(path)
     const opened = openDb(path)
-    ensureSeed(opened.db)
+    finishBoot(opened.db)
     await saveSqliteSnapshot(path, opened.sqlite)
     return opened
+  }
+}
+
+function finishBoot(db: Parameters<typeof ensureSeed>[0]) {
+  ensureSeed(db)
+  try {
+    applyVerifiedContacts(db)
+  } catch (err) {
+    console.error("verified contacts skipped:", safeReason(err))
   }
 }
 
