@@ -8,6 +8,7 @@ import { diffFields, audit } from "./domain/audit"
 import { hasErrors, lintOutreach } from "./domain/outreach-lint"
 import { buildQuote, type QuoteInput } from "./domain/quote"
 import { errorCount, validateOrder, type OrderDraft } from "./domain/order-validation"
+import { buildMailto } from "./domain/mailto"
 import { defaultSignature } from "./domain/signature"
 import { draftCopy } from "./domain/templates"
 import {
@@ -255,7 +256,7 @@ export function copyTask(db: Db, id: string) {
   if (task.status !== "approved" && task.status !== "copied") throw new HttpError("先审批，才能复制或打开草稿")
   db.update(tasks).set({ status: "copied" }).where(eq(tasks.id, id)).run()
   const point = task.contactPointId ? db.select().from(contactPoints).where(eq(contactPoints.id, task.contactPointId)).get() : null
-  const mailto = point && task.channel === "email" ? `mailto:${point.value}?subject=${encodeURIComponent(task.subject ?? "")}&body=${encodeURIComponent(task.body ?? "")}` : null
+  const mailto = point && task.channel === "email" ? buildMailto(point.value, task.subject ?? "", task.body ?? "") : null
   audit(db, { entityType: "task", entityId: id, action: "copy" })
   return { subject: task.subject, body: task.body, mailto }
 }

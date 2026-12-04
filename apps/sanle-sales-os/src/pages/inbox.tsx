@@ -137,7 +137,7 @@ export function InboxPage() {
           )}
           <section className="rounded-xl border bg-card p-4">
             <h2 className="text-sm font-medium">粘贴一段对话</h2>
-            <p className="mt-1 text-xs text-muted-foreground">本地导入。WhatsApp 回调桩是 POST /api/inbound/whatsapp，只入库，不回复。</p>
+            <p className="mt-1 text-xs text-muted-foreground">本地粘贴不走回调。WhatsApp 回调必须带令牌，没配令牌时直接拒绝，不会入库，也不会回复。</p>
             <div className="mt-3 grid gap-2">
               <select className={inputCls} value={channel} onChange={(e) => setChannel(e.target.value as "email" | "whatsapp")}>
                 <option value="whatsapp">WhatsApp</option>

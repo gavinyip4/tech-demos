@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm"
 import type { Db } from "./db/client"
 import { todayStr } from "./domain/dates"
+import { fetchPublicText, knownWebsiteHosts } from "./domain/public-url"
 import { countryNotes, missingSocial, type ResearchSeed } from "./domain/research"
 import { accounts, researchItems } from "./db/schema"
 
@@ -41,7 +42,8 @@ export async function refreshResearch(db: Db, accountId: string) {
   } else if (/example\.(com|net)/i.test(site)) {
     items.push(siteCard(today, "found", "这是演示站，刷新时不访问外网。", site))
   } else {
-    items.push(await readSite(site, today))
+    const allowHosts = knownWebsiteHosts(db.select().from(accounts).all().map((row) => row.website))
+    items.push(await readSite(site, today, allowHosts))
   }
   saveResearch(db, account, items)
   return db.select().from(researchItems).where(eq(researchItems.accountId, accountId)).all()
@@ -62,14 +64,18 @@ function siteCard(today: string, status: "found" | "missing", summary: string, u
   }
 }
 
-async function readSite(url: string, today: string): Promise<ResearchSeed> {
+async function readSite(url: string, today: string, allowHosts: string[]): Promise<ResearchSeed> {
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: "follow" })
-    const html = (await response.text()).slice(0, 8000)
-    const title = html.match(/<title>([^<]{1,120})/i)?.[1]?.replace(/\s+/g, " ").trim()
-    if (!response.ok || !title) {
-      return siteCard(today, "missing", `未找到可用标题。这次打开返回 ${response.status}。`, url)
-    }
+    const result = await fetchPublicText(url, {
+      allowHosts,
+      request: async (target) => {
+        const response = await fetch(target, { signal: AbortSignal.timeout(5000), redirect: "manual" })
+        return { status: response.status, location: response.headers.get("location"), text: () => response.text() }
+      },
+    })
+    if (!result.ok) return siteCard(today, "missing", `未抓取：${result.reason}。`, url)
+    const title = result.text.match(/<title>([^<]{1,120})/i)?.[1]?.replace(/\s+/g, " ").trim()
+    if (!title) return siteCard(today, "missing", "未找到可用标题。", url)
     return siteCard(today, "found", title, url)
   } catch {
     return siteCard(today, "missing", "未找到。这次没有打开官网，不把失败写成「没有这家公司」。", url)

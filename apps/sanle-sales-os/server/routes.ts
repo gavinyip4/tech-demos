@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto"
 import { eq } from "drizzle-orm"
 import { Hono } from "hono"
 import { z } from "zod"
@@ -80,6 +81,13 @@ const orderInput = z.object({
   fobConfirmed: z.boolean(),
   quoteValidUntil: z.string().nullable(),
 })
+
+function sameToken(given: string, expected: string): boolean {
+  const a = Buffer.from(given)
+  const b = Buffer.from(expected)
+  if (a.length === 0 || a.length !== b.length) return false
+  return timingSafeEqual(a, b)
+}
 
 function originOf(value: string | undefined): Origin {
   return value === "real" ? "real" : "sample"
@@ -182,8 +190,10 @@ export function createApp(db: Db) {
     }))
   })
   app.post("/api/inbound/whatsapp", async (c) => {
-    const expected = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
-    if (expected && c.req.header("x-webhook-token") !== expected) return c.json({ error: "回调校验未通过" }, 401)
+    const expected = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim() ?? ""
+    const given = c.req.header("x-webhook-token") ?? ""
+    if (!expected) return c.json({ error: "回调令牌未配置，已拒绝" }, 403)
+    if (!sameToken(given, expected)) return c.json({ error: "回调校验未通过" }, 401)
     const input = await body(c, z.object({ peer: z.string().min(1), body: z.string().min(1), occurredAt: z.string().optional(), accountId: z.string().nullable().optional() }))
     return c.json(ingestInbound(db, { channel: "whatsapp", peer: input.peer, body: input.body, occurredAt: input.occurredAt, accountId: input.accountId, dataOrigin: "real", importKey: `wa:${crypto.randomUUID().slice(0, 10)}` }))
   })

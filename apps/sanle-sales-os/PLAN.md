@@ -148,7 +148,7 @@ v5 评分（满分 100：产品匹配 30 + 样本规模 25 + 近期 15 + 持续 
 
 英文开发信里的供应方用 factory，不用 mill。潮湿、白蚁、防火来自知识库（防潮防霉、防霉防白蚁、A 级防火），签名不写认证编号，也不写价格。
 
-询盘是单独的管道，不代替商机看板。邮件 IMAP、Gmail、邮件 API、WhatsApp 企业号都先占位。密钥没配时用演示线程。粘贴对话和 `POST /api/inbound/whatsapp` 只入库。规则命中标「待核实」，并给出阶段、负责人、下一步和 SLA。不会自动回复。
+询盘是单独的管道，不代替商机看板。邮件 IMAP、Gmail、邮件 API、WhatsApp 企业号都先占位。密钥没配时页面用演示线程。粘贴对话只在本机入库。`POST /api/inbound/whatsapp` 在 `WHATSAPP_WEBHOOK_VERIFY_TOKEN` 未配置或对不上时直接拒绝，不会收未认证的载荷。规则命中标「待核实」，并给出阶段、负责人、下一步和 SLA。不会自动回复。刷新官网只抓 http(s) 公网地址，内网、本机、元数据和跳进这些地址的请求都丢掉；有客户官网名单时，主机名还要在名单里。
 
 以后若接线上，代码会读这些环境变量，值不入库：`MAIL_IMAP_HOST`、`MAIL_IMAP_USER`、`MAIL_IMAP_PASSWORD`、`WHATSAPP_ACCESS_TOKEN`、`WHATSAPP_WEBHOOK_VERIFY_TOKEN`。Gmail 的 OAuth 名字还没读，先不绑。
 
