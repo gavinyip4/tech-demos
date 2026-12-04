@@ -1,10 +1,11 @@
 import { timingSafeEqual } from "node:crypto"
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { eq } from "drizzle-orm"
 import { getIdentity } from "../cursor/identity"
 import { Hono } from "hono"
+import { serveStatic } from "hono/bun"
 import { z } from "zod"
 import {
   addCompetitor,
@@ -24,7 +25,7 @@ import {
   saveQuote,
   stopEnrollment,
 } from "./actions"
-import type { Db } from "./db/client"
+import { ROOT, type Db } from "./db/client"
 import { lookupLoading } from "./domain/quote"
 import { refreshResearch } from "./research-store"
 import { addManualOpportunity, connectorStatus, ingestInbound, listInbox, patchOpportunity } from "./inbound"
@@ -385,5 +386,23 @@ export function createApp(db: Db) {
     db.update(settings).set({ value: input.value }).where(eq(settings.key, input.key)).run()
     return c.json({ ok: true })
   })
+
+  // Production is a single Bun process: Vite build lands in dist/, host hits this server for `/` and `/api/*`.
+  // Without this, `/` 404s and some hosts fall back to static-only (SPA loads, every API POST 404s).
+  // Never let the SPA catch-all answer `/api/*` — that hides missing routes as HTML 200.
+  const distRoot = resolve(ROOT, "dist")
+  if (existsSync(distRoot)) {
+    app.use("/assets/*", serveStatic({ root: distRoot }))
+    app.get("/favicon.svg", serveStatic({ root: distRoot }))
+    app.get("*", async (c, next) => {
+      if (c.req.path.startsWith("/api/")) return next()
+      return serveStatic({ root: distRoot })(c, next)
+    })
+    app.get("*", async (c, next) => {
+      if (c.req.path.startsWith("/api/")) return next()
+      return serveStatic({ root: distRoot, path: "index.html" })(c, next)
+    })
+  }
+
   return app
 }

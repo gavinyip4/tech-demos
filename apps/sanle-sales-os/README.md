@@ -7,6 +7,8 @@ bun install
 bun run dev
 ```
 
+开发时是 Vite（前端）+ Bun/Hono（`/api`）两个进程。发布后只跑 `bun run build && bun run start`：Hono 同时提供 `/api/*` 和 `dist/` 里的前端（含 SPA 回退），不要只部署静态文件。
+
 打开后默认是演示数据（邮箱都是 example.com）。导入本地客户文件：
 
 ```bash
