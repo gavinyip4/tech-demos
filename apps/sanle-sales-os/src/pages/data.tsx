@@ -29,6 +29,15 @@ type DedupeResult = {
 
 type ShortlistResult = { markets: { code: string; nameZh: string; accounts: number; points: number; trades?: number }[] }
 type PeruResult = { accounts: number; points: number; trades: number; issues: number; shortlist: ShortlistResult | null }
+type VerifiedResult = {
+  matchedAccounts: number
+  inserted: number
+  updated: number
+  unchanged: number
+  keptManual: number
+  unmatched: { name: string; marketCode: string }[]
+  ambiguous: { name: string; marketCode: string }[]
+}
 
 const SEV: Record<string, string> = { high: "高", medium: "中", low: "低", info: "说明" }
 
@@ -50,7 +59,7 @@ export function DataPage() {
 
   function done(text: string) {
     setError("")
-    setMessage(text)
+    setMessage(`${text}。客户列表已切到「已导入」`)
     setOrigin("real")
     qc.invalidateQueries()
   }
@@ -106,7 +115,31 @@ export function DataPage() {
     onError: (err) => setError(failMessage(err, "去重失败")),
   })
 
-  const busy = shortlist.isPending || peru.isPending || local.isPending || dedupe.isPending
+  const verified = useMutation({
+    mutationFn: () => api<VerifiedResult>("/api/import/verified-contacts", { method: "POST" }),
+    onSuccess: (result) => {
+      const miss = result.unmatched.map((row) => row.name).join("、")
+      const amb = result.ambiguous.map((row) => row.name).join("、")
+      setError("")
+      setMessage(
+        [
+          `对上 ${result.matchedAccounts} 家`,
+          `新写入 ${result.inserted} 条`,
+          `更新 ${result.updated} 条`,
+          `未改 ${result.unchanged} 条`,
+          `手工保留 ${result.keptManual} 条`,
+          miss ? `库里还没有：${miss}` : "名单上的公司都对上了",
+          amb ? `对上了多家，先跳过：${amb}` : "",
+        ]
+          .filter(Boolean)
+          .join("。"),
+      )
+      qc.invalidateQueries()
+    },
+    onError: (err) => setError(failMessage(err, "写入已核实联系方式失败")),
+  })
+
+  const busy = shortlist.isPending || peru.isPending || local.isPending || dedupe.isPending || verified.isPending
 
   return (
     <div className="space-y-4">
@@ -164,6 +197,13 @@ export function DataPage() {
         </section>
       )}
       <section className="space-y-2 rounded-xl border bg-card p-4">
+        <h2 className="text-sm font-semibold">已核实公开联系方式</h2>
+        <p className="text-sm text-muted-foreground">
+          只写入公开网页上标成「已核实」、而且能用的邮箱、电话和 WhatsApp。按公司名和国家对上已经入库的客户，不新建客户，也不覆盖手工改过的联系点。可重复点。上传名单或重启服务后也会再写一次。
+        </p>
+        <Button disabled={busy} onClick={() => verified.mutate()}>{verified.isPending ? "正在写入…" : "写入已核实联系方式"}</Button>
+      </section>
+      <section className="space-y-2 rounded-xl border bg-card p-4">
         <h2 className="text-sm font-semibold">客户去重</h2>
         <p className="text-sm text-muted-foreground">
           同一市场、同一公司名（规范化后）若因评分总表缺 RUC 用了 name: 键、完整包又用了 ruc: 键，会留下重复行。去重会保留资料更全的一条，并把联系点/提单/任务并过去。需登录；不会外发。
@@ -182,7 +222,7 @@ export function DataPage() {
         </Button>
       </section>
       {busy && <p className="text-sm text-muted-foreground">正在导入，请稍等。</p>}
-      {message && <p className="text-sm">{message}。客户列表已切到「已导入」。</p>}
+      {message && <p className="text-sm">{message}</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
       {status.isError && !error && (
         <p className="text-sm text-destructive">{failMessage(status.error, "无法读取导入状态")}</p>

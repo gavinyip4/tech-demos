@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState } from "react"
 import { Link, useParams } from "react-router"
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { Button } from "@/components/ui/button"
@@ -24,7 +25,7 @@ type Detail = {
   productRoute: string
   entityType: string
   priority: { score: number; nextAction: string; reasons: string[] }
-  contactPoints: { id: string; kind: string; value: string; confidence: string; isGeneric: boolean; doNotContact: boolean; evidence: string; deliveryStatus: string; note: string }[]
+  contactPoints: { id: string; kind: string; value: string; confidence: string; isGeneric: boolean; doNotContact: boolean; evidence: string; deliveryStatus: string; note: string; sourceUrl?: string | null }[]
   timeline: { id: string; occurredAt: string; summary: string; type: string }[]
   tradeYears: { year: string; usd: number }[]
   stats: { usd: number; kg: number; records: number; chinaRecords: number; origins: string[]; lastDate: string | null } | null
@@ -35,6 +36,21 @@ type Detail = {
 }
 
 const KIND: Record<string, string> = { email: "邮箱", phone: "电话", whatsapp: "WhatsApp", web: "网页" }
+const CONFIDENCE = [
+  ["unverified", "未核实"],
+  ["probable", "较可能"],
+  ["verified", "已核实"],
+] as const
+
+type ContactDraft = {
+  id: string | null
+  kind: "email" | "phone" | "whatsapp"
+  value: string
+  note: string
+  confidence: "verified" | "probable" | "unverified"
+}
+
+const EMPTY_DRAFT: ContactDraft = { id: null, kind: "email", value: "", note: "", confidence: "unverified" }
 const KIND_NOTE: Record<string, string> = { social: "社媒", market: "国别", policy: "政策", company: "公司" }
 
 export function AccountPage() {
@@ -52,6 +68,18 @@ export function AccountPage() {
   const refresh = useMutation({
     mutationFn: () => api(`/api/accounts/${id}/research/refresh`, { method: "POST" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["account", id] }),
+  })
+  const [draft, setDraft] = useState<ContactDraft | null>(null)
+  const saveContact = useMutation({
+    mutationFn: (body: ContactDraft) => {
+      const payload = { kind: body.kind, value: body.value, note: body.note, confidence: body.confidence }
+      const path = body.id ? `/api/accounts/${id}/contacts/${body.id}` : `/api/accounts/${id}/contacts`
+      return api(path, { method: body.id ? "PATCH" : "POST", body: JSON.stringify(payload) })
+    },
+    onSuccess: () => {
+      setDraft(null)
+      qc.invalidateQueries({ queryKey: ["account", id] })
+    },
   })
   const row = detail.data
   if (!row) return <p className="text-sm text-muted-foreground">正在读取客户…</p>
@@ -111,8 +139,53 @@ export function AccountPage() {
           <p className="text-xs text-muted-foreground">样本金额 {usdWan(row.stats?.usd)} · 中国货源 {row.stats?.chinaRecords ?? 0} 票 · 来源 {row.stats?.origins.join("、") || "—"}。这是提单样本，不是全国进口盘子。</p>
         </section>
         <section className="rounded-xl border bg-card p-4">
-          <h2 className="text-sm font-medium">联系点</h2>
-          <p className="mt-1 text-xs text-muted-foreground">公共入口不等于采购直邮。已核实名采购：0。</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-medium">联系点</h2>
+            <Button
+              variant="outline"
+              onClick={() => {
+                saveContact.reset()
+                setDraft(EMPTY_DRAFT)
+              }}
+            >
+              添加或修改联系方式
+            </Button>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">公共入口不等于采购直邮。已核实名采购：0。邮箱、电话、WhatsApp 可以手工补。</p>
+          {draft && (
+            <form
+              className="mt-3 space-y-2 rounded-lg border p-3"
+              onSubmit={(event) => {
+                event.preventDefault()
+                saveContact.mutate(draft)
+              }}
+            >
+              <div className="text-sm font-medium">{draft.id ? "修改这条联系方式" : "添加联系方式"}</div>
+              <label className="block text-xs text-muted-foreground">类型
+                <select className="mt-1 h-8 w-full rounded-lg border bg-background px-2 text-sm" value={draft.kind} onChange={(event) => setDraft({ ...draft, kind: event.target.value as ContactDraft["kind"] })}>
+                  <option value="email">邮箱</option>
+                  <option value="phone">电话</option>
+                  <option value="whatsapp">WhatsApp</option>
+                </select>
+              </label>
+              <label className="block text-xs text-muted-foreground">{draft.kind === "email" ? "邮箱" : draft.kind === "whatsapp" ? "WhatsApp" : "电话"}
+                <input className="mt-1 h-8 w-full rounded-lg border bg-background px-2 text-sm" value={draft.value} onChange={(event) => setDraft({ ...draft, value: event.target.value })} />
+              </label>
+              <label className="block text-xs text-muted-foreground">备注
+                <input className="mt-1 h-8 w-full rounded-lg border bg-background px-2 text-sm" value={draft.note} onChange={(event) => setDraft({ ...draft, note: event.target.value })} />
+              </label>
+              <label className="block text-xs text-muted-foreground">置信度
+                <select className="mt-1 h-8 w-full rounded-lg border bg-background px-2 text-sm" value={draft.confidence} onChange={(event) => setDraft({ ...draft, confidence: event.target.value as ContactDraft["confidence"] })}>
+                  {CONFIDENCE.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              <div className="flex gap-2">
+                <Button type="submit" disabled={saveContact.isPending}>{saveContact.isPending ? "正在保存…" : "保存联系方式"}</Button>
+                <Button type="button" variant="outline" onClick={() => setDraft(null)}>取消</Button>
+              </div>
+              {saveContact.error && <p className="text-sm text-rose-600">{(saveContact.error as Error).message}</p>}
+            </form>
+          )}
           <ul className="mt-3 space-y-3">
             {row.contactPoints.map((p) => (
               <li key={p.id} className="border-b pb-2 text-sm">
@@ -121,9 +194,29 @@ export function AccountPage() {
                   <Confidence value={p.confidence} />
                   {p.isGeneric && <span className="text-xs text-muted-foreground">公共</span>}
                   {p.doNotContact && <span className="text-xs text-rose-600">不要联系</span>}
+                  {(p.kind === "email" || p.kind === "phone" || p.kind === "whatsapp") && (
+                    <button
+                      type="button"
+                      className="ml-auto text-xs text-muted-foreground underline"
+                      onClick={() => {
+                        saveContact.reset()
+                        setDraft({
+                          id: p.id,
+                          kind: p.kind as ContactDraft["kind"],
+                          value: p.value,
+                          note: p.note,
+                          confidence: (p.confidence === "verified" || p.confidence === "probable" ? p.confidence : "unverified"),
+                        })
+                      }}
+                    >
+                      修改
+                    </button>
+                  )}
                 </div>
                 <div className="mt-1 break-all">{p.value}</div>
+                {p.note && <div className="text-xs text-muted-foreground">{p.note}</div>}
                 <div className="text-xs text-muted-foreground">{p.evidence} · {p.deliveryStatus === "unknown" ? "未投递" : p.deliveryStatus}</div>
+                {p.sourceUrl?.startsWith("https://") && <div className="break-all text-xs text-muted-foreground">{p.sourceUrl}</div>}
               </li>
             ))}
             {row.contactPoints.length === 0 && <li className="text-sm text-muted-foreground">还没有联系点。</li>}

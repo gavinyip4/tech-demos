@@ -128,15 +128,25 @@ export function patchAccount(db: Db, id: string, patch: Partial<{ stage: Stage; 
   return accountOrThrow(db, id)
 }
 
+function normalizePoint(kind: ContactKind, raw: string): { value: string; valueNorm: string } {
+  const value = raw.trim()
+  if (!value) throw new HttpError("请填写联系方式")
+  if (kind === "email") {
+    if (!value.includes("@") || /\s/.test(value)) throw new HttpError("邮箱格式不对")
+    if (/@www\./i.test(value)) throw new HttpError("邮箱域名里多了 www.，没有改写入库")
+    return { value, valueNorm: value.toLowerCase() }
+  }
+  const valueNorm = value.replace(/\D/g, "")
+  if (kind !== "web" && valueNorm.length < 7) throw new HttpError("号码太短")
+  return { value, valueNorm }
+}
+
 export function addContactPoint(db: Db, accountId: string, input: { kind: ContactKind; value: string; confidence: "verified" | "probable" | "unverified"; note?: string }) {
   accountOrThrow(db, accountId)
-  const value = input.value.trim()
-  const valueNorm = input.kind === "email" ? value.toLowerCase() : value.replace(/\D/g, "")
-  if (input.kind === "email" && !value.includes("@")) throw new HttpError("邮箱格式不对")
-  if (input.kind !== "email" && valueNorm.length < 7) throw new HttpError("号码太短")
+  const { value, valueNorm } = normalizePoint(input.kind, input.value)
   const dup = db.select().from(contactPoints).where(eq(contactPoints.accountId, accountId)).all().find((p) => p.kind === input.kind && p.valueNorm === valueNorm)
   if (dup) throw new HttpError("这个联系点已经在")
-  const contact = db.insert(contacts).values({ accountId, roleTitle: "手工添加", kind: "person", note: input.note ?? "", importKey: `manual:${valueNorm}` }).returning().get()
+  const contact = db.insert(contacts).values({ accountId, roleTitle: "手工添加", kind: "person", note: input.note ?? "", importKey: `manual:${input.kind}:${valueNorm}` }).returning().get()
   const point = db
     .insert(contactPoints)
     .values({
@@ -154,6 +164,48 @@ export function addContactPoint(db: Db, accountId: string, input: { kind: Contac
     .get()
   audit(db, { entityType: "contact_point", entityId: point.id, action: "create", after: { kind: input.kind, confidence: input.confidence } })
   return point
+}
+
+export function updateContactPoint(
+  db: Db,
+  accountId: string,
+  pointId: string,
+  input: { kind: ContactKind; value: string; confidence: "verified" | "probable" | "unverified"; note?: string },
+) {
+  accountOrThrow(db, accountId)
+  const current = db.select().from(contactPoints).where(eq(contactPoints.id, pointId)).get()
+  if (!current || current.accountId !== accountId) throw new HttpError("找不到联系点", 404)
+  const { value, valueNorm } = normalizePoint(input.kind, input.value)
+  const dup = db
+    .select()
+    .from(contactPoints)
+    .where(eq(contactPoints.accountId, accountId))
+    .all()
+    .find((p) => p.id !== pointId && p.kind === input.kind && p.valueNorm === valueNorm)
+  if (dup) throw new HttpError("这个联系点已经在")
+  const note = input.note ?? current.note
+  db.update(contactPoints)
+    .set({
+      kind: input.kind,
+      value,
+      valueNorm,
+      confidence: input.confidence,
+      note,
+      evidence: "手工修改",
+    })
+    .where(eq(contactPoints.id, pointId))
+    .run()
+  audit(db, {
+    entityType: "contact_point",
+    entityId: pointId,
+    action: "update",
+    before: { kind: current.kind, confidence: current.confidence },
+    after: { kind: input.kind, confidence: input.confidence },
+    note: "手工修改",
+  })
+  const saved = db.select().from(contactPoints).where(eq(contactPoints.id, pointId)).get()
+  if (!saved) throw new HttpError("找不到联系点", 404)
+  return saved
 }
 
 export function enroll(db: Db, accountId: string) {
