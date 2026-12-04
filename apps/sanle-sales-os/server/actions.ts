@@ -413,6 +413,7 @@ function shipmentOf(row: {
   unit: string | null
   amountUsd: number | null
   unitPriceUsd: number | null
+  weightPriceUsd?: number | null
   tradeTerm: string | null
   thicknessMm: number | null
   lengthMm: number | null
@@ -431,6 +432,7 @@ function shipmentOf(row: {
     unit: row.unit,
     amountUsd: row.amountUsd,
     unitPriceUsd: row.unitPriceUsd,
+    weightPriceUsd: row.weightPriceUsd,
     tradeTerm: row.tradeTerm,
     thicknessMm: row.thicknessMm,
     lengthMm: row.lengthMm,

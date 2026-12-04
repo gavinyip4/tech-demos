@@ -9,12 +9,14 @@ import { hasErrors, lintOutreach } from "../server/domain/outreach-lint"
 import { validateOrder } from "../server/domain/order-validation"
 import { priorityOf } from "../server/domain/priority"
 import { buildQuote, lookupLoading } from "../server/domain/quote"
+import { toUsdPerKg } from "../server/domain/usd-per-kg"
 import { buildHooks, chinaPrices, emailHook, parseSpec, researchBrief } from "../server/domain/account-intel"
 import { competitorShift } from "../server/domain/research"
 import { detectInquiry } from "../server/domain/inquiry"
 import { SIGNATURE_TAGLINE, defaultSignature } from "../server/domain/signature"
 import { draftCopy } from "../server/domain/templates"
 import { openDb } from "../server/db/client"
+import { marketOverview } from "../server/queries"
 import { importBundleDir } from "../server/importers/bundle"
 import { normName } from "../server/importers/names"
 import { ensureSeed } from "../server/seed"
@@ -60,7 +62,22 @@ describe("domain", () => {
       freightUsdPerContainer: null, insuranceUsd: null, otherRmb: null, sellUsdPerM2: null, marginFloorPct: 10, incoterm: "FOB", fobConfirmed: false,
     })
     expect(empty.cost).toBeNull()
+    expect(empty.perKg.sell.usdPerKg).toBeNull()
+    expect(empty.perKg.cost.usdPerKg).toBeNull()
     expect(empty.sheetsPerContainer).toBe(892)
+  })
+
+  test("quote sell price converts at 1500 kg per cubic meter", () => {
+    const quoted = buildQuote({
+      thicknessMm: 6, lengthMm: 1220, widthMm: 2440, density: "mid", containerType: "20GP", containers: 1, requestedSheets: null,
+      exwRmbPerSheet: 86.5, fxRate: 7, palletFlatRmb: null, palletVertRmb: null, singleContainerSurchargeRmb: null, hqSurchargeRmb: null,
+      freightUsdPerContainer: null, insuranceUsd: null, otherRmb: null, sellUsdPerM2: 9, marginFloorPct: 10, incoterm: "FOB", fobConfirmed: true,
+    }, [{ competitor: "演示竞品", priceUsdPerM2: 13.2, spec: "6mm 1220x2440", source: "手工录入" }])
+    expect(quoted.perKg.sell.basis).toBe("converted")
+    expect(quoted.perKg.sell.usdPerKg).toBeCloseTo(1, 6)
+    expect(quoted.perKg.cost.usdPerKg).toBeGreaterThan(0)
+    expect(quoted.competitor?.perKg?.min).toBeCloseTo(13.2 / 9, 6)
+    expect(quoted.assumptions.some((line) => line.includes("1500"))).toBe(true)
   })
 
   test("order flags quantity, price and missing fields", () => {
@@ -102,6 +119,17 @@ describe("account intel", () => {
   test("size is read only from an explicit pattern", () => {
     expect(parseSpec("4mm 1220x2440 flat")).toEqual({ thicknessMm: 4, lengthMm: 2440, widthMm: 1220 })
     expect(parseSpec("placas sin medida")).toEqual({ thicknessMm: null, lengthMm: null, widthMm: null })
+  })
+
+  test("square-meter prices convert and kilogram declarations stay as declared", () => {
+    const priced = chinaPrices([ship({})])
+    expect(priced.lines[0].perKg.basis).toBe("converted")
+    expect(priced.lines[0].perKg.usdPerKg).toBeCloseTo(1.5, 6)
+    expect(priced.lines[0].unitPriceUsd).toBe(9)
+    const declared = chinaPrices([ship({ unit: "KGM", unitPriceUsd: 0.18, weightPriceUsd: 0.99, amountUsd: 2160, thicknessMm: 6 })])
+    expect(declared.lines[0].perKg.basis).toBe("kg-declared")
+    expect(declared.lines[0].perKg.usdPerKg).toBe(0.18)
+    expect(declared.lines[0].unitPriceUsd).toBe(0.18)
   })
 
   test("zero amount is a gap and not a price", () => {
@@ -214,6 +242,14 @@ describe("sample import", () => {
       if (p.kind === "email") expect(p.value.endsWith("@example.com") || p.value.endsWith("@example.net")).toBe(true)
     }
     expect(db.query).toBeDefined
+    const prices = marketOverview(db, "DEMO", "sample").prices
+    const declared = prices.find((row) => row.perKg.originalUnit === "KGM")
+    expect(declared?.perKg.basis).toBe("kg-declared")
+    expect(declared?.perKg.usdPerKg).toBe(0.18)
+    const standard = prices.find((row) => row.description?.includes("no size"))
+    expect(standard?.perKg.usdPerKg).toBeCloseTo(1, 4)
+    const odd = prices.find((row) => row.description?.includes("1000x2000"))
+    expect(odd?.perKg.basis).toBe("unavailable")
     rmSync(dir, { recursive: true, force: true })
   })
 })

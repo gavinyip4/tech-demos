@@ -1,5 +1,8 @@
 /** 装柜数字来自知识库 CN/11（工厂口径 2026-11-05）。这里没有售价。 */
 
+import { parseSpec } from "./account-intel"
+import { m2ToUsdPerKg, type UsdKgResult } from "./usd-per-kg"
+
 export type Density = "mid" | "high"
 export type ContainerType = "20GP" | "40HQ"
 
@@ -184,6 +187,7 @@ export function buildQuote(input: QuoteInput, competitors: CompetitorPoint[] = [
 
   assumptions.push("装柜片数与限重来自知识库 CN/11，不是估算。托盘费 150/300 元在知识库中仍待确认是售价还是押金。")
   assumptions.push("毛利底线、汇率、各项费用只有在你填写之后才参与计算。系统没有内置售价。")
+  assumptions.push("美元/公斤：海关数量单位已是公斤则用申报单价。报价按平方米录入，用厚度 × 密度 1500 kg/m³ 折算（业务统一值）。按片且没有长宽时用知识库标准板 1220×2440 mm（2.9768 ㎡）。知识库没写的尺寸不估算。")
 
   let loading: LoadLookup | null = null
   if (length && width && thickness) {
@@ -284,6 +288,12 @@ export function buildQuote(input: QuoteInput, competitors: CompetitorPoint[] = [
   }
 
   const related = competitors.filter((c) => thickness != null && c.spec.includes(String(thickness)))
+  const competitorKg = related
+    .map((point) => {
+      const spec = parseSpec(point.spec)
+      return m2ToUsdPerKg(point.priceUsdPerM2, spec.thicknessMm)
+    })
+    .filter((row): row is UsdKgResult & { usdPerKg: number } => row.usdPerKg != null)
   const competitor =
     related.length === 0
       ? null
@@ -292,7 +302,21 @@ export function buildQuote(input: QuoteInput, competitors: CompetitorPoint[] = [
           max: Math.max(...related.map((c) => c.priceUsdPerM2)),
           points: related,
           label: "用户录入的区间，不是系统测算，也不是报价",
+          perKg:
+            competitorKg.length === 0
+              ? null
+              : {
+                  min: Math.min(...competitorKg.map((row) => row.usdPerKg)),
+                  max: Math.max(...competitorKg.map((row) => row.usdPerKg)),
+                  basisLabel: "按知识库折算" as const,
+                  note: competitorKg[0].note,
+                },
         }
+
+  const perKg = {
+    sell: m2ToUsdPerKg(sell, thickness),
+    cost: m2ToUsdPerKg(cost?.usdPerM2 ?? null, thickness),
+  }
 
   return {
     assumptions,
@@ -306,5 +330,6 @@ export function buildQuote(input: QuoteInput, competitors: CompetitorPoint[] = [
     cost,
     margin,
     competitor,
+    perKg,
   }
 }
