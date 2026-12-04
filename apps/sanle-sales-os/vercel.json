@@ -3,5 +3,10 @@
   "framework": "bun",
   "bunVersion": "1.4.x",
   "installCommand": "bun install",
-  "buildCommand": "bun run build"
+  "buildCommand": "bun run build",
+  "functions": {
+    "server.ts": {
+      "includeFiles": "{server/db/migrations/**,sample-data/**,dist/**,public/**}"
+    }
+  }
 }
