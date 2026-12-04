@@ -16,6 +16,8 @@ bun run import -- peru <上传目录>            # 完整秘鲁包，或仅含�
 bun run import -- shortlist <精简名单.xlsx> # 工作表「开发信导入」；若是全球客户总表会自动改走 global
 bun run import -- global <全球客户总表.xlsx> # 工作表「客户总表」+ 可选交易明细
 bun run import -- bundle <含 market.json 的目录>
+bun run import -- dedupe                    # 预览同名重复（不改库）
+bun run import -- dedupe --apply            # 合并同市场同名客户；线上请用数据页「去重」
 ```
 
-真实数据写在 `data/`，这个目录不进 git；上传的真实客户行也不要提交进 `sample-data/`。发布后的私有应用把 SQLite 快照进自己的 Postgres（`app_snapshot`），重启还在。演示数据和已导入数据可以切换。系统不会外发。
+导入按 `importKey` 更新；若评分总表缺 RUC 用了 `name:` 键、完整包又用了 `ruc:` 键，旧逻辑会留下两条。现在入库会按税号/规范化公司名对齐，数据页也可一键「去重」。真实数据写在 `data/`，这个目录不进 git；上传的真实客户行也不要提交进 `sample-data/`。发布后的私有应用把 SQLite 快照进自己的 Postgres（`app_snapshot`），重启还在。演示数据和已导入数据可以切换。系统不会外发。

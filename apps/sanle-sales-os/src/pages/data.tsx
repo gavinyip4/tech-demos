@@ -9,7 +9,23 @@ type Report = {
   issues: { id: string; severity: string; kind: string; detail: string }[]
 }
 
-type Status = { realAccounts: number; sampleAccounts: number; localPack: boolean }
+type Status = {
+  realAccounts: number
+  sampleAccounts: number
+  localPack: boolean
+  duplicateGroups?: number
+  duplicateExtras?: number
+}
+
+type DedupeResult = {
+  dryRun: boolean
+  before: number
+  after: number
+  groups: number
+  merged: number
+  removed: number
+  samples: { marketCode: string; name: string; keptKey: string; droppedKeys: string[] }[]
+}
 
 type ShortlistResult = { markets: { code: string; nameZh: string; accounts: number; points: number; trades?: number }[] }
 type PeruResult = { accounts: number; points: number; trades: number; issues: number; shortlist: ShortlistResult | null }
@@ -79,7 +95,18 @@ export function DataPage() {
     onError: (err) => setError(failMessage(err, "本机目录导入失败")),
   })
 
-  const busy = shortlist.isPending || peru.isPending || local.isPending
+  const dedupe = useMutation({
+    mutationFn: () => api<DedupeResult>("/api/import/dedupe", { method: "POST", body: JSON.stringify({ confirm: true }) }),
+    onSuccess: (result) =>
+      done(
+        result.removed === 0
+          ? `没有发现重复客户（已导入 ${result.after} 家）`
+          : `已去重：${result.before} → ${result.after} 家，合并 ${result.groups} 组、删除多余 ${result.removed} 条`,
+      ),
+    onError: (err) => setError(failMessage(err, "去重失败")),
+  })
+
+  const busy = shortlist.isPending || peru.isPending || local.isPending || dedupe.isPending
 
   return (
     <div className="space-y-4">
@@ -136,6 +163,24 @@ export function DataPage() {
           <Button disabled={busy} onClick={() => local.mutate()}>{local.isPending ? "正在导入…" : "从本机目录导入秘鲁和精简名单"}</Button>
         </section>
       )}
+      <section className="space-y-2 rounded-xl border bg-card p-4">
+        <h2 className="text-sm font-semibold">客户去重</h2>
+        <p className="text-sm text-muted-foreground">
+          同一市场、同一公司名（规范化后）若因评分总表缺 RUC 用了 name: 键、完整包又用了 ruc: 键，会留下重复行。去重会保留资料更全的一条，并把联系点/提单/任务并过去。需登录；不会外发。
+        </p>
+        <p className="text-sm text-muted-foreground">
+          当前疑似重复组 {status.data?.duplicateGroups ?? "…"}，多余行 {status.data?.duplicateExtras ?? "…"}。
+        </p>
+        <Button
+          disabled={busy || !(status.data?.duplicateExtras)}
+          onClick={() => {
+            if (!window.confirm("确认合并同名客户？会删除多余行，操作写审计日志。")) return
+            dedupe.mutate()
+          }}
+        >
+          {dedupe.isPending ? "正在去重…" : "去重"}
+        </Button>
+      </section>
       {busy && <p className="text-sm text-muted-foreground">正在导入，请稍等。</p>}
       {message && <p className="text-sm">{message}。客户列表已切到「已导入」。</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
