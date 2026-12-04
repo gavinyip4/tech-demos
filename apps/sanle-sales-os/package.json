@@ -4,8 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n api,web \"bun --watch server/index.ts\" \"vite --host 127.0.0.1 --port 5173 --strictPort\"",
-    "start": "bun server/index.ts",
+    "dev": "concurrently -k -n api,web \"bun --watch server.ts\" \"vite --host 127.0.0.1 --port 5173 --strictPort\"",
+    "start": "bun server.ts",
     "import": "bun server/cli/import.ts",
     "test": "bun test",
     "typecheck": "tsc -b --pretty false",

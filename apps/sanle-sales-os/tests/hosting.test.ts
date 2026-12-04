@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { openDb } from "../server/db/client"
 import { createApp } from "../server/routes"
+
+const appRoot = resolve(import.meta.dirname, "..")
 
 describe("production hosting routes", () => {
   const dir = mkdtempSync(join(tmpdir(), "sanle-host-"))
@@ -62,5 +64,15 @@ describe("production hosting routes", () => {
     }
     expect(res.status).toBe(200)
     expect(await res.text()).toContain("<div id=\"root\"></div>")
+  })
+
+  test("host entry is root server.ts + vercel bunVersion (not export-default only)", () => {
+    expect(existsSync(join(appRoot, "server.ts"))).toBe(true)
+    const entry = readFileSync(join(appRoot, "server.ts"), "utf8")
+    expect(entry.includes("Bun.serve")).toBe(true)
+    const vercel = JSON.parse(readFileSync(join(appRoot, "vercel.json"), "utf8")) as { bunVersion?: string }
+    expect(vercel.bunVersion).toBe("1.4.x")
+    const pkg = JSON.parse(readFileSync(join(appRoot, "package.json"), "utf8")) as { scripts: { start: string } }
+    expect(pkg.scripts.start).toBe("bun server.ts")
   })
 })
