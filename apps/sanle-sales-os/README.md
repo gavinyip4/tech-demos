@@ -7,7 +7,7 @@ bun install
 bun run dev
 ```
 
-开发时是 Vite（前端）+ Bun/Hono（`/api`）两个进程。发布后只跑 `bun run build && bun run start`（入口是根目录 `server.ts`：必须直接 `import` `hono`，再 `Bun.serve`，并带 `vercel.json` 的 `framework: bun` + `bunVersion`）：一个进程同时提供 `/api/*` 和 `dist/` 前端（含 SPA 回退）。不要只部署 Vite 静态产物。
+开发时是 Vite（前端）+ Bun/Hono（`/api`）两个进程。发布后只跑 `bun run build && bun run start`（入口是根目录 `server.ts`：必须直接 `import` `hono`，再 `Bun.serve`，并带 `vercel.json` 的 `framework: bun` + `bunVersion`）：一个进程同时提供 `/api/*` 和 `dist/` 前端（含 SPA 回退）。不要只部署 Vite 静态产物。发布环境的 `Bun.serve` 也会设 `idleTimeout` / `maxRequestBodySize`，并把未捕获异常收成中文 JSON，避免浏览器只看到英文 Internal Server Error。
 
 打开后默认是演示数据（邮箱都是 example.com）。导入本地客户文件：
 

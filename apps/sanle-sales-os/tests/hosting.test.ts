@@ -75,6 +75,10 @@ describe("production hosting routes", () => {
     // Bun.serve must run at load, not only after top-level await, or the host may miss the preset.
     expect(entry.includes("await createFetch()")).toBe(false)
     expect(entry.includes("const ready = createFetch()")).toBe(true)
+    // Hosted and local both need body/timeout limits; otherwise Bun HTML「Internal Server Error」/drops.
+    expect(entry.includes("idleTimeout")).toBe(true)
+    expect(entry.includes("maxRequestBodySize")).toBe(true)
+    expect(entry.includes("服务器内部出错")).toBe(true)
     const vercel = JSON.parse(readFileSync(join(appRoot, "vercel.json"), "utf8")) as {
       bunVersion?: string
       framework?: string
@@ -83,5 +87,27 @@ describe("production hosting routes", () => {
     expect(vercel.framework).toBe("bun")
     const pkg = JSON.parse(readFileSync(join(appRoot, "package.json"), "utf8")) as { scripts: { start: string } }
     expect(pkg.scripts.start).toBe("bun server.ts")
+  })
+
+  test("API failures stay Chinese JSON, never bare Internal Server Error HTML", async () => {
+    const boomDir = mkdtempSync(join(tmpdir(), "sanle-boom-"))
+    const { db: boomDb } = openDb(join(boomDir, "app.db"))
+    const boomApp = createApp(boomDb)
+    const missing = await boomApp.request("/api/accounts/missing/research/refresh", { method: "POST" })
+    expect(missing.status).toBe(404)
+    expect(missing.headers.get("content-type") ?? "").toContain("application/json")
+    expect(await missing.json()).toEqual({ error: "找不到客户" })
+
+    const badDedupe = await boomApp.request("/api/import/dedupe", {
+      method: "POST",
+      body: JSON.stringify({ confirm: false }),
+      headers: { "content-type": "application/json" },
+    })
+    expect([400, 401]).toContain(badDedupe.status)
+    expect(badDedupe.headers.get("content-type") ?? "").toContain("application/json")
+    const body = (await badDedupe.json()) as { error: string }
+    expect(typeof body.error).toBe("string")
+    expect(body.error.includes("Internal Server Error")).toBe(false)
+    rmSync(boomDir, { recursive: true, force: true })
   })
 })

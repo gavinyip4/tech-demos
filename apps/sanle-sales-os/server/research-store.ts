@@ -1,7 +1,8 @@
 import { and, eq } from "drizzle-orm"
+import { HttpError } from "./actions"
 import type { Db } from "./db/client"
 import { todayStr } from "./domain/dates"
-import { fetchPublicText, knownWebsiteHosts } from "./domain/public-url"
+import { fetchPublicText, knownWebsiteHosts, pinUrlToAddress } from "./domain/public-url"
 import { countryNotes, missingSocial, type ResearchSeed } from "./domain/research"
 import { accounts, researchItems } from "./db/schema"
 
@@ -33,7 +34,7 @@ export function baseResearch(marketCode: string, today = todayStr()): ResearchSe
 /** 只打开客户自己的官网。社媒没有登录，打不开就记未找到。 */
 export async function refreshResearch(db: Db, accountId: string) {
   const account = db.select().from(accounts).where(eq(accounts.id, accountId)).get()
-  if (!account) throw new Error("找不到客户")
+  if (!account) throw new HttpError("找不到客户", 404)
   const today = todayStr()
   const items = baseResearch(account.marketCode, today)
   const site = account.website
@@ -68,8 +69,14 @@ async function readSite(url: string, today: string, allowHosts: string[]): Promi
   try {
     const result = await fetchPublicText(url, {
       allowHosts,
-      request: async (target) => {
-        const response = await fetch(target, { signal: AbortSignal.timeout(5000), redirect: "manual" })
+      request: async (target, addresses) => {
+        const pinned = pinUrlToAddress(target, addresses[0]!)
+        const response = await fetch(pinned.url, {
+          signal: AbortSignal.timeout(5000),
+          redirect: "manual",
+          headers: pinned.headers,
+          ...(pinned.tls ? { tls: pinned.tls } : {}),
+        })
         return { status: response.status, location: response.headers.get("location"), text: () => response.text() }
       },
     })
