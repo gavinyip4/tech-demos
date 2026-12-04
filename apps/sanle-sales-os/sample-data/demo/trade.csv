@@ -14,3 +14,6 @@ t8,demo-selva,Selva Materials Demo,2024-12-01,Example Mill,中国,4.5mm demo,681
 t9,demo-logistics,Northline Forwarding,2026-01-01,UNKNOWN,中国,not a board demo,681182,10,PX,1000,0,演示港,非目标,0,0,金额为零,,,,
 t14,demo-floor,Demo Floor Supply,2026-04-02,Example Mill,中国,SPC flooring for a wet floor demo,681182,300,M2,,,演示东港,无机地板,1,0,金额为零,,,,
 t15,demo-floor,Demo Floor Supply,2025-08-01,Example Mill,中国,ceramic tile and SPC floor demo,681182,200,M2,,,演示东港,瓷砖,1,0,金额为零,,,,
+t16,demo-harbor,Demo Harbor Boards,2026-09-12,Example Mill,中国,6mm board declared in kilograms,681182,12000,KGM,12000,2160,演示北港,纤维水泥平板,1,0,,0.18,0.18,FOB,6,2440,1220
+t17,demo-harbor,Demo Harbor Boards,2026-07-02,Example Mill,中国,6mm flat sheet no size,681182,100,PCS,2679,2679.12,演示北港,纤维水泥平板,1,0,,26.7912,,FOB,6,,
+t18,demo-harbor,Demo Harbor Boards,2026-06-01,Example Mill,中国,8mm 1000x2000 odd sheet,681182,40,PCS,800,800,演示北港,纤维水泥平板,1,0,,20,,FOB,8,2000,1000

@@ -9,7 +9,16 @@ import { api, usdWan } from "@/lib/api"
 import { useOrigin } from "@/origin"
 
 type Market = { code: string; nameZh: string; isoNumeric: string | null; accounts: number }
-type Overview = { market: { nameZh: string; nameEn: string } | null; accounts: number; tiers: Record<string, number>; ports: { name: string; usd: number }[]; origins: { name: string; usd: number }[]; years: { year: string; usd: number }[] }
+type PriceRow = {
+  date: string | null
+  importer: string
+  description: string | null
+  thicknessMm: number | null
+  lengthMm: number | null
+  widthMm: number | null
+  perKg: { usdPerKg: number | null; basisLabel: string; originalUnit: string | null; originalPrice: number | null; note: string }
+}
+type Overview = { market: { nameZh: string; nameEn: string } | null; accounts: number; tiers: Record<string, number>; ports: { name: string; usd: number }[]; origins: { name: string; usd: number }[]; years: { year: string; usd: number }[]; prices: PriceRow[] }
 
 export function MarketPage() {
   const { origin } = useOrigin()
@@ -43,6 +52,37 @@ export function MarketPage() {
             <p className="mt-3 text-xs text-muted-foreground">金额是去重后的目标平板样本，不是这个国家的官方进口总额。{usdWan(overview.data.ports.reduce((s, p) => s + p.usd, 0))} 只是样本里看得到的部分。</p>
           </div>
         </div>
+      )}
+      {overview.data && (
+        <section className="rounded-xl border bg-card p-4">
+          <h2 className="text-sm font-medium">样本单价（原单位与美元/公斤）</h2>
+          <p className="mt-1 text-xs text-muted-foreground">海关数量单位已是公斤的，用申报单价。按平方米或按片申报的，按知识库密度 1500 kg/m³ 折算；按片且没有长宽时用标准板 1220×2440 mm（2.9768 ㎡）。知识库没写的尺寸不估算。表里的 FOB 原单位不一定是美元/公斤。</p>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead className="text-xs text-muted-foreground">
+                <tr>
+                  <th className="py-2 pr-3 font-medium">日期</th>
+                  <th className="py-2 pr-3 font-medium">规格</th>
+                  <th className="py-2 pr-3 font-medium">原单价</th>
+                  <th className="py-2 pr-3 font-medium">美元/公斤</th>
+                  <th className="py-2 font-medium">口径</th>
+                </tr>
+              </thead>
+              <tbody>
+                {overview.data.prices.map((row, index) => (
+                  <tr key={`${row.date}-${index}`} className="border-t">
+                    <td className="py-2 pr-3">{row.date ?? "无日期"}</td>
+                    <td className="py-2 pr-3">{row.thicknessMm ? `${row.thicknessMm} mm` : "厚度空"}{row.lengthMm && row.widthMm ? ` · ${row.lengthMm}×${row.widthMm}` : ""}</td>
+                    <td className="py-2 pr-3">{row.perKg.originalPrice?.toFixed(2)} 美元/{row.perKg.originalUnit || "单位空"}</td>
+                    <td className="py-2 pr-3">{row.perKg.usdPerKg != null ? row.perKg.usdPerKg.toFixed(4) : "—"}</td>
+                    <td className="py-2">{row.perKg.basisLabel}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {overview.data.prices.length === 0 && <p className="mt-3 text-sm">这个市场的样本里没有可展示的单价。</p>}
+          </div>
+        </section>
       )}
     </div>
   )

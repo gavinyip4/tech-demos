@@ -1,5 +1,7 @@
 /** 规则归纳，不是自由发挥。数字只来自已导入的提单字段；推不出来的写缺口。 */
 
+import { qtyKind, toUsdPerKg, type UsdKgResult } from "./usd-per-kg"
+
 export type Shipment = {
   date: string | null
   exporter: string | null
@@ -10,6 +12,7 @@ export type Shipment = {
   unit: string | null
   amountUsd: number | null
   unitPriceUsd: number | null
+  weightPriceUsd?: number | null
   tradeTerm: string | null
   thicknessMm: number | null
   lengthMm: number | null
@@ -82,6 +85,7 @@ export type PriceLine = {
   tradeTerm: string | null
   gaps: string[]
   showPrice: boolean
+  perKg: UsdKgResult
 }
 
 export function chinaPrices(rows: Shipment[]): { lines: PriceLine[]; withPrice: number; zeroAmount: number; noUnitPrice: number; note: string } {
@@ -93,13 +97,25 @@ export function chinaPrices(rows: Shipment[]): { lines: PriceLine[]; withPrice: 
       const gaps: string[] = []
       const amount = row.amountUsd
       const unitPrice = row.unitPriceUsd
+      const kind = qtyKind(row.unit)
+      const amountOk = (amount ?? 0) > 0
+      const unitOk = typeof unitPrice === "number" && unitPrice > 0
+      const weightOk = kind === "kg" && typeof row.weightPriceUsd === "number" && row.weightPriceUsd > 0
+      const showPrice = amountOk && (unitOk || weightOk)
+      const perKg = toUsdPerKg({
+        unit: row.unit,
+        unitPriceUsd: showPrice ? unitPrice : null,
+        weightPriceUsd: showPrice ? row.weightPriceUsd : null,
+        thicknessMm: row.thicknessMm,
+        lengthMm: row.lengthMm,
+        widthMm: row.widthMm,
+      })
       if (amount == null) gaps.push("这一票没有金额")
       else if (amount <= 0) gaps.push("金额为 0，不能当参考价")
-      if (unitPrice == null || unitPrice <= 0) gaps.push("没有数量单价，系统不自己用金额除数量")
-      if (row.unit && !/^m2|㎡|平方米$/i.test(row.unit.replace(/\s/g, ""))) gaps.push(`数量单位是 ${row.unit}，不是平方米，不能直接当成美元/㎡`)
-      if (!row.thicknessMm) gaps.push("货描里读不出厚度")
+      if (!showPrice && !(typeof unitPrice === "number" && unitPrice > 0)) gaps.push("没有数量单价，系统不自己用金额除数量")
+      if (showPrice && perKg.basis === "unavailable") gaps.push(perKg.note)
+      if (!row.thicknessMm && kind !== "kg") gaps.push("货描里读不出厚度")
       if (!row.tradeTerm) gaps.push("提单没写 FOB/CIF，不猜测条款")
-      const showPrice = (amount ?? 0) > 0 && (unitPrice ?? 0) > 0
       return {
         date: row.date,
         exporter: row.exporter,
@@ -111,10 +127,11 @@ export function chinaPrices(rows: Shipment[]): { lines: PriceLine[]; withPrice: 
         qty: row.qty,
         unit: row.unit,
         amountUsd: amount != null && amount > 0 ? amount : null,
-        unitPriceUsd: showPrice ? unitPrice : null,
+        unitPriceUsd: showPrice ? perKg.originalPrice : null,
         tradeTerm: row.tradeTerm,
         gaps,
         showPrice,
+        perKg,
       }
     })
   const withPrice = lines.filter((line) => line.showPrice).length

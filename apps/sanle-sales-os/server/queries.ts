@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm"
 import type { Db } from "./db/client"
 import { buildHooks, chinaPrices, emailHook, normalizeShipment, researchBrief, type Shipment } from "./domain/account-intel"
+import { toUsdPerKg } from "./domain/usd-per-kg"
 import { competitorShift } from "./domain/research"
 import { suggestChannel } from "./domain/cadence"
 import { hasErrors, lintOutreach } from "./domain/outreach-lint"
@@ -148,6 +149,7 @@ function asShipment(row: {
   unit: string | null
   amountUsd: number | null
   unitPriceUsd: number | null
+  weightPriceUsd?: number | null
   tradeTerm: string | null
   thicknessMm: number | null
   lengthMm: number | null
@@ -166,6 +168,7 @@ function asShipment(row: {
     unit: row.unit,
     amountUsd: row.amountUsd,
     unitPriceUsd: row.unitPriceUsd,
+    weightPriceUsd: row.weightPriceUsd,
     tradeTerm: row.tradeTerm,
     thicknessMm: row.thicknessMm,
     lengthMm: row.lengthMm,
@@ -267,7 +270,50 @@ export function marketOverview(db: Db, code: string, origin: Origin) {
     if (t.date) years.set(t.date.slice(0, 4), (years.get(t.date.slice(0, 4)) ?? 0) + (t.amountUsd ?? 0))
   }
   const top = (m: Map<string, number>) => [...m.entries()].map(([name, usd]) => ({ name, usd })).sort((a, b) => b.usd - a.usd).slice(0, 8)
-  return { market, accounts: cards.length, tiers: cards.reduce<Record<string, number>>((m, a) => ({ ...m, [a.tier]: (m[a.tier] ?? 0) + 1 }), {}), ports: top(ports), origins: top(origins), years: [...years.entries()].map(([year, usd]) => ({ year, usd })).sort((a, b) => a.year.localeCompare(b.year)) }
+  const prices = trades
+    .map((row) => {
+      const shipment = normalizeShipment({
+        date: row.date,
+        exporter: row.exporter,
+        origin: row.origin,
+        description: row.description,
+        category: row.category,
+        qty: row.qty,
+        unit: row.unit,
+        amountUsd: row.amountUsd,
+        unitPriceUsd: row.unitPriceUsd,
+        weightPriceUsd: row.weightPriceUsd,
+        tradeTerm: row.tradeTerm,
+        thicknessMm: row.thicknessMm,
+        lengthMm: row.lengthMm,
+        widthMm: row.widthMm,
+        isTarget: row.isTarget,
+        anomaly: row.anomaly,
+        dischargePort: row.dischargePort,
+      })
+      const perKg = toUsdPerKg({
+        unit: shipment.unit,
+        unitPriceUsd: (row.amountUsd ?? 0) > 0 ? shipment.unitPriceUsd : null,
+        weightPriceUsd: (row.amountUsd ?? 0) > 0 ? shipment.weightPriceUsd : null,
+        thicknessMm: shipment.thicknessMm,
+        lengthMm: shipment.lengthMm,
+        widthMm: shipment.widthMm,
+      })
+      return {
+        date: row.date,
+        importer: row.importerName,
+        description: row.description,
+        thicknessMm: shipment.thicknessMm,
+        lengthMm: shipment.lengthMm,
+        widthMm: shipment.widthMm,
+        amountUsd: (row.amountUsd ?? 0) > 0 ? row.amountUsd : null,
+        perKg,
+      }
+    })
+    .filter((row) => (row.amountUsd ?? 0) > 0 && (row.perKg.originalPrice ?? 0) > 0)
+    .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))
+    .slice(0, 8)
+  return { market, accounts: cards.length, tiers: cards.reduce<Record<string, number>>((m, a) => ({ ...m, [a.tier]: (m[a.tier] ?? 0) + 1 }), {}), ports: top(ports), origins: top(origins), years: [...years.entries()].map(([year, usd]) => ({ year, usd })).sort((a, b) => a.year.localeCompare(b.year)), prices }
 }
 
 export function qualityReport(db: Db, origin: Origin) {

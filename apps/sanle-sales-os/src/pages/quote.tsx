@@ -29,6 +29,7 @@ type Inputs = {
   fobConfirmed: boolean
 }
 
+type PerKg = { usdPerKg: number | null; basisLabel: string; note: string }
 type Result = {
   assumptions: string[]
   hints: { level: string; text: string }[]
@@ -36,10 +37,11 @@ type Result = {
   totalSheets: number | null
   netTons: number | null
   areaM2PerSheet: number | null
-  cost: null | { totalRmb: number; totalUsd: number | null; usdPerM2: number | null; palletRmb: number; sheetRmb: number }
+  cost: null | { totalRmb: number; totalUsd: number | null; usdPerM2: number | null; usdPerSheet: number | null; palletRmb: number; sheetRmb: number }
   margin: null | { pct: number; belowFloor: boolean }
   loading: null | { pallets: { flat: number; vertical: number; label: string } }
-  competitor: null | { min: number; max: number; label: string }
+  competitor: null | { min: number; max: number; label: string; perKg: null | { min: number; max: number; basisLabel: string; note: string } }
+  perKg: { sell: PerKg; cost: PerKg }
 }
 
 const empty = (floor: number): Inputs => ({
@@ -62,6 +64,7 @@ type PriceLine = {
   tradeTerm: string | null
   gaps: string[]
   showPrice: boolean
+  perKg: PerKg
 }
 type History = { chinaPrices: { lines: PriceLine[]; note: string; withPrice: number; zeroAmount: number; noUnitPrice: number } }
 
@@ -135,7 +138,11 @@ export function QuotePage() {
                 {line.qty != null ? ` · ${line.qty} ${line.unit ?? ""}` : ""}
               </p>
               {line.showPrice ? (
-                <p className="mt-2 text-lg font-semibold">{line.unitPriceUsd?.toFixed(2)} 美元/{line.unit || "单位空"} <span className="text-sm font-normal text-muted-foreground">金额 {line.amountUsd}</span></p>
+                <div className="mt-2">
+                  <p className="text-lg font-semibold">{line.unitPriceUsd?.toFixed(2)} 美元/{line.unit || "单位空"} <span className="text-sm font-normal text-muted-foreground">金额 {line.amountUsd}</span></p>
+                  <p className="text-sm">{usdKg(line.perKg?.usdPerKg)} · {line.perKg?.basisLabel ?? "不能折算"}</p>
+                  {line.perKg?.note && <p className="text-xs text-muted-foreground">{line.perKg.note}</p>}
+                </div>
               ) : (
                 <p className="mt-2 text-sm text-rose-700">没有可展示的单价</p>
               )}
@@ -205,11 +212,18 @@ export function QuotePage() {
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <Big label="人民币成本" value={result?.cost ? money(result.cost.totalRmb) : "未计算"} />
-            <Big label="美元成本" value={result?.cost?.totalUsd != null ? money(result.cost.totalUsd, 0) : "未计算"} />
+            <Big label="美元成本" value={result?.cost?.totalUsd != null ? money(result.cost.totalUsd, 0) : "未计算"} hint={result?.cost?.usdPerM2 != null ? `${result.cost.usdPerM2.toFixed(2)} 美元/㎡` : undefined} />
             <Big label="毛利" value={result?.margin ? `${result.margin.pct.toFixed(1)}%` : "—"} hint={result?.margin?.belowFloor ? "低于底线" : undefined} />
+            <Big label="成本 美元/公斤" value={usdKg(result?.perKg?.cost.usdPerKg)} hint={result?.perKg?.cost.basisLabel} />
+            <Big label="售价 美元/公斤" value={usdKg(result?.perKg?.sell.usdPerKg)} hint={result?.perKg?.sell.usdPerKg != null ? result.perKg.sell.basisLabel : "售价仍按美元/㎡填写"} />
+            <Big label="成本 美元/片" value={result?.cost?.usdPerSheet != null ? result.cost.usdPerSheet.toFixed(2) : "未计算"} />
           </div>
           {result?.competitor && (
-            <p className="rounded-lg bg-muted p-3 text-sm">同厚度有你录入的区间 {result.competitor.min}–{result.competitor.max} 美元/㎡。{result.competitor.label}</p>
+            <p className="rounded-lg bg-muted p-3 text-sm">
+              同厚度有你录入的区间 {result.competitor.min}–{result.competitor.max} 美元/㎡
+              {result.competitor.perKg ? `（${result.competitor.perKg.min.toFixed(4)}–${result.competitor.perKg.max.toFixed(4)} 美元/公斤，${result.competitor.perKg.basisLabel}）` : ""}
+              。{result.competitor.label}
+            </p>
           )}
           <ul className="space-y-1 text-sm">
             {result?.hints.map((h) => <li key={h.text} className={h.level === "error" ? "text-rose-600" : h.level === "warn" ? "text-amber-700" : "text-muted-foreground"}>{h.text}</li>)}
@@ -221,6 +235,10 @@ export function QuotePage() {
       </div>
     </div>
   )
+}
+
+function usdKg(n: number | null | undefined) {
+  return n == null ? "—" : `${n.toFixed(4)} 美元/公斤`
 }
 
 function Big({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
