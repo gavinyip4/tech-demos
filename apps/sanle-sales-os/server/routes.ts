@@ -137,6 +137,10 @@ export function createApp(db: Db) {
     console.error(err)
     return c.json({ error: "服务器错误" }, 500)
   })
+  app.notFound((c) => {
+    if (c.req.path.startsWith("/api/")) return c.json({ error: "找不到接口" }, 404)
+    return c.text("Not Found", 404)
+  })
 
   app.use("/api/*", async (c, next) => {
     if (c.req.path === "/api/health" || c.req.path === "/api/inbound/whatsapp") return next()

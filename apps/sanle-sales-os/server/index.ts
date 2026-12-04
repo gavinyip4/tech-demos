@@ -18,10 +18,18 @@ function scheduleSnapshot() {
   }, 1000)
 }
 
+/** 秘鲁包多文件合计可到数十 MB；导入解析也可能超过默认空闲超时。 */
+const maxUpload = 100 * 1024 * 1024
+
 export default {
   port: Number(process.env.PORT ?? 3101),
   hostname: process.env.PORT ? "0.0.0.0" : "127.0.0.1",
-  fetch: async (request: Request) => {
+  idleTimeout: 120,
+  maxRequestBodySize: maxUpload,
+  fetch: async (request: Request, server: { timeout: (req: Request, seconds: number) => void }) => {
+    if (request.method === "POST" && new URL(request.url).pathname.startsWith("/api/import/")) {
+      server.timeout(request, 255)
+    }
     const response = await app.fetch(request)
     if (request.method !== "GET" && request.method !== "HEAD" && response.ok) scheduleSnapshot()
     return response
