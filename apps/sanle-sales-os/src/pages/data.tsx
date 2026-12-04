@@ -26,6 +26,12 @@ export function DataPage() {
   const grouped = new Map<string, number>()
   for (const issue of report.data?.issues ?? []) grouped.set(issue.severity, (grouped.get(issue.severity) ?? 0) + 1)
 
+  function failMessage(err: unknown, fallback: string) {
+    if (err instanceof ApiError) return err.message
+    if (err instanceof Error && err.message) return err.message
+    return fallback
+  }
+
   function done(text: string) {
     setError("")
     setMessage(text)
@@ -40,7 +46,7 @@ export function DataPage() {
       return upload<ShortlistResult>("/api/import/shortlist", body)
     },
     onSuccess: (result) => done(result.markets.map((item) => `${item.nameZh} ${item.accounts} 家、${item.points} 个联系点`).join("；")),
-    onError: (err) => setError(err instanceof ApiError ? err.message : "上传失败"),
+    onError: (err) => setError(failMessage(err, "上传失败")),
   })
 
   const peru = useMutation({
@@ -53,7 +59,7 @@ export function DataPage() {
       const extra = result.shortlist ? `。精简名单 ${result.shortlist.markets.map((item) => `${item.nameZh} ${item.accounts} 家`).join("、")}` : ""
       done(`秘鲁 ${result.accounts} 家、${result.points} 个联系点、${result.trades} 条提单${extra}`)
     },
-    onError: (err) => setError(err instanceof ApiError ? err.message : "上传失败"),
+    onError: (err) => setError(failMessage(err, "上传失败")),
   })
 
   const local = useMutation({
@@ -62,7 +68,7 @@ export function DataPage() {
       const extra = result.shortlist ? `。精简名单 ${result.shortlist.markets.map((item) => `${item.nameZh} ${item.accounts} 家`).join("、")}` : ""
       done(`已从本机目录导入。秘鲁 ${result.accounts} 家${extra}`)
     },
-    onError: (err) => setError(err instanceof ApiError ? err.message : "本机目录导入失败"),
+    onError: (err) => setError(failMessage(err, "本机目录导入失败")),
   })
 
   const busy = shortlist.isPending || peru.isPending || local.isPending
@@ -125,6 +131,9 @@ export function DataPage() {
       {busy && <p className="text-sm text-muted-foreground">正在导入，请稍等。</p>}
       {message && <p className="text-sm">{message}。客户列表已切到「已导入」。</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
+      {status.isError && !error && (
+        <p className="text-sm text-destructive">{failMessage(status.error, "无法读取导入状态")}</p>
+      )}
       <p className="text-xs text-muted-foreground">已导入 {status.data?.realAccounts ?? "…"} 家，演示 {status.data?.sampleAccounts ?? "…"} 家。当前查看：{origin === "real" ? "已导入" : "演示"}。</p>
       <div className="flex gap-3 text-sm">
         {[...grouped.entries()].map(([k, n]) => <span key={k} className="rounded-full bg-card px-3 py-1 ring-1 ring-foreground/10">{SEV[k] ?? k} {n}</span>)}

@@ -99,6 +99,16 @@ describe("shortlist confidence", () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  test("unknown api routes return json 404 instead of plain text", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sanle-404-"))
+    const { db } = openDb(join(dir, "app.db"))
+    const res = await createApp(db).request("/api/import/missing", { method: "POST", body: new FormData() })
+    expect(res.status).toBe(404)
+    expect(res.headers.get("content-type") ?? "").toContain("application/json")
+    expect(await res.json()).toEqual({ error: "找不到接口" })
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   test("the server-path import is off when a database url is set", async () => {
     const previous = process.env.DATABASE_URL
     process.env.DATABASE_URL = "postgres://example.invalid/sanle"

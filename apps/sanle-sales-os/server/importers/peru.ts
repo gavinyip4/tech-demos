@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { eq } from "drizzle-orm"
+import { HttpError } from "../actions"
 import type { Db } from "../db/client"
 import { accounts } from "../db/schema"
 import { baseResearch, nameInText, saveResearch } from "../research-store"
@@ -103,7 +104,9 @@ export async function buildPeruBundle(dir: string): Promise<Bundle> {
   const crossPath = file(dir, "联系方式交叉核验")
   const csvPath = file(dir, "cleaned_records.csv")
   const crmPath = file(dir, "crm_check.json")
-  if (!ddPath || !listPath) throw new Error("上传目录里缺少 dd_results.json 或核验名单 xlsx")
+  if (!ddPath || !listPath) {
+    throw new HttpError("上传目录里缺少 dd_results.json 或核验名单 xlsx。请一次选齐秘鲁包，或上传包含这些文件的 zip。", 400)
+  }
 
   const dd = JSON.parse(readFileSync(ddPath, "utf8")) as Dd[]
   const roster = await loadSheet(listPath, (n) => n.includes("全部进口商"))
