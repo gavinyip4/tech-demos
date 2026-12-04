@@ -16,24 +16,39 @@ export { Hono }
 const hosted = Boolean(process.env.VERCEL?.trim() || process.env.CURSOR_APP_ID?.trim())
 const ready = createFetch()
 
+/** Never let an uncaught throw become Bun's HTML「Internal Server Error」page. */
 async function fetchHandler(
   request: Request,
   server?: { timeout?: (req: Request, seconds: number) => void },
 ) {
-  const handler = await ready
-  return handler(request, server)
+  try {
+    const handler = await ready
+    return await handler(request, server)
+  } catch (err) {
+    console.error(err)
+    const message =
+      err instanceof Error && /启动|snapshot|migrate|database|boot/i.test(err.message)
+        ? "服务启动失败，请稍后刷新重试"
+        : "服务器内部出错，请稍后重试"
+    return Response.json({ error: message }, { status: 500, headers: { "content-type": "application/json; charset=utf-8" } })
+  }
+}
+
+const serveOptions = {
+  idleTimeout: 255 as const,
+  maxRequestBodySize: maxUpload,
+  fetch: fetchHandler,
 }
 
 if (hosted) {
-  // Port/hostname are ignored on the host; detection only needs Bun.serve at load.
-  Bun.serve({ fetch: fetchHandler })
+  // Port/hostname are ignored on the host; still set body/timeout limits so large
+  // imports are not killed by Bun defaults (128MiB / 10s idle) before Hono runs.
+  Bun.serve(serveOptions)
 } else {
   Bun.serve({
+    ...serveOptions,
     port: Number(process.env.PORT ?? 3101),
     hostname: process.env.PORT ? "0.0.0.0" : "127.0.0.1",
-    idleTimeout: 120,
-    maxRequestBodySize: maxUpload,
-    fetch: fetchHandler,
   })
 }
 

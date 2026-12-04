@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm"
 import * as XLSX from "xlsx"
+import { HttpError } from "../actions"
 import type { Db } from "../db/client"
 import { accounts, settings, type AccountStats, type Light, type Stage, type Tier } from "../db/schema"
 import { parseSpec } from "../domain/account-intel"
@@ -22,7 +23,7 @@ export function isGlobalCrmWorkbook(file: string): boolean {
 
 export function buildGlobalCrmBundles(file: string): Bundle[] {
   const wb = XLSX.readFile(file, { cellDates: true })
-  if (!wb.Sheets["客户总表"]) throw new Error("名单里没有「客户总表」工作表")
+  if (!wb.Sheets["客户总表"]) throw new HttpError("名单里没有「客户总表」工作表", 400)
   const customers = sheetRows(wb.Sheets["客户总表"]).filter((row) => row["公司名称"] || row["客户ID"])
   const tradesGh = wb.Sheets["加纳交易明细"] ? sheetRows(wb.Sheets["加纳交易明细"]) : []
   const tradesKe = wb.Sheets["肯尼亚交易明细"] ? sheetRows(wb.Sheets["肯尼亚交易明细"]) : []

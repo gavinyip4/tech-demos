@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx"
+import { HttpError } from "../actions"
 import type { Db } from "../db/client"
 import type { AccountStats, Light, Tier } from "../db/schema"
 import { applyBundle } from "./apply"
@@ -16,14 +17,14 @@ export function isPeruScorecardWorkbook(file: string): boolean {
 export async function buildPeruScorecardBundle(file: string): Promise<Bundle> {
   const wb = XLSX.readFile(file, { cellDates: true })
   const sheetName = wb.SheetNames.find((name) => /开发评分总表|评分总表/.test(name))
-  if (!sheetName) throw new Error("名单里没有「开发评分总表」工作表")
+  if (!sheetName) throw new HttpError("名单里没有「开发评分总表」工作表", 400)
   const matrix = XLSX.utils.sheet_to_json<(string | number | Date)[]>(wb.Sheets[sheetName], {
     header: 1,
     defval: "",
     raw: false,
   })
   const headerIdx = matrix.findIndex((row) => row.some((cell) => /进口商名称/.test(cellStr(cell))))
-  if (headerIdx < 0) throw new Error("评分总表找不到表头行")
+  if (headerIdx < 0) throw new HttpError("评分总表找不到表头行", 400)
   const keys = matrix[headerIdx].map((cell) => flatKey(cellStr(cell)))
   const rows: Row[] = []
   for (const raw of matrix.slice(headerIdx + 1)) {

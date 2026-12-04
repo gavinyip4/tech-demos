@@ -138,7 +138,15 @@ export function createApp(db: Db) {
   app.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: err.message, ...(err.extra as object) }, err.status as 400)
     console.error(err)
-    return c.json({ error: "服务器错误" }, 500)
+    const raw = err instanceof Error ? err.message : String(err)
+    // Prefer already-Chinese messages from importers; never leak SQL/stack into the UI.
+    if (/[\u4e00-\u9fff]/.test(raw) && raw.length < 160 && !/postgres:\/\/|password|DATABASE_URL|at\s+\//i.test(raw)) {
+      return c.json({ error: raw }, 500)
+    }
+    if (/UNIQUE constraint|unique/i.test(raw)) return c.json({ error: "数据冲突：去重或导入时碰到唯一键，请刷新后重试" }, 500)
+    if (/FOREIGN KEY|foreign key/i.test(raw)) return c.json({ error: "数据关联冲突：去重时无法合并关联记录，请刷新后重试" }, 500)
+    if (/SQLITE_BUSY|database is locked/i.test(raw)) return c.json({ error: "数据库正忙，请稍后再试" }, 503)
+    return c.json({ error: "服务器内部出错，请稍后重试" }, 500)
   })
   app.notFound((c) => {
     if (c.req.path.startsWith("/api/")) return c.json({ error: "找不到接口" }, 404)
@@ -367,7 +375,14 @@ export function createApp(db: Db) {
   app.post("/api/import/dedupe", async (c) => {
     const input = await body(c, z.object({ confirm: z.literal(true) }))
     if (!input.confirm) throw new HttpError("需要确认后才能去重", 400)
-    return c.json(dedupeAccounts(db, { dryRun: false, origin: "real" }))
+    try {
+      return c.json(dedupeAccounts(db, { dryRun: false, origin: "real" }))
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err)
+      if (/UNIQUE constraint|unique/i.test(raw)) throw new HttpError("去重失败：唯一键冲突，请刷新页面后再试", 409)
+      if (/FOREIGN KEY|foreign key/i.test(raw)) throw new HttpError("去重失败：关联记录冲突，请刷新页面后再试", 409)
+      throw err
+    }
   })
   app.post("/api/import/shortlist", async (c) => {
     const dir = await writeUpload(c)

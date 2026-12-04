@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { buildMailto } from "../server/domain/mailto"
-import { assessPublicUrl, fetchPublicText, knownWebsiteHosts } from "../server/domain/public-url"
+import { assessPublicUrl, fetchPublicText, knownWebsiteHosts, pinUrlToAddress } from "../server/domain/public-url"
 import { openDb } from "../server/db/client"
 import { inboundMessages } from "../server/db/schema"
 import { createApp } from "../server/routes"
@@ -83,6 +83,24 @@ describe("public url", () => {
       request: async () => ({ status: 302, location: "http://169.254.169.254/latest", text: async () => "<title>secret</title>" }),
     })
     expect(result.ok).toBe(false)
+  })
+
+  test("pins fetch to the assessed IP so DNS cannot rebind mid-request", async () => {
+    let seen: { href: string; addresses: string[] } | null = null
+    const result = await fetchPublicText("https://harbor.example/about", {
+      allowHosts: ["harbor.example"],
+      lookupHost: publicLookup,
+      request: async (url, addresses) => {
+        seen = { href: pinUrlToAddress(url, addresses[0]!).url.href, addresses }
+        return { status: 200, location: null, text: async () => "<title>Harbor</title>" }
+      },
+    })
+    expect(result.ok).toBe(true)
+    expect(seen?.addresses).toEqual(["93.184.216.34"])
+    expect(seen?.href).toBe("https://93.184.216.34/about")
+    const pinned = pinUrlToAddress(new URL("https://harbor.example/x"), "93.184.216.34")
+    expect(pinned.headers.Host).toBe("harbor.example")
+    expect(pinned.tls?.serverName).toBe("harbor.example")
   })
 
   test("keeps only public customer websites on the allowlist", () => {

@@ -8,7 +8,15 @@ const BLOCKED_HOSTS = new Set([
   "metadata.google.com",
 ])
 
-export type UrlVerdict = { ok: true; url: URL } | { ok: false; reason: string }
+export type UrlVerdict =
+  | { ok: true; url: URL; addresses: string[] }
+  | { ok: false; reason: string }
+
+export type PinnedRequest = {
+  url: URL
+  headers: Record<string, string>
+  tls?: { serverName: string }
+}
 
 /** 只允许 http(s) 公网地址。allowHosts 有内容时，主机名必须在这份客户官网名单里。 */
 export async function assessPublicUrl(raw: string, options?: {
@@ -31,29 +39,50 @@ export async function assessPublicUrl(raw: string, options?: {
   if (isBlockedAddress(host)) return { ok: false, reason: "内网或元数据地址不能抓" }
   const allow = (options?.allowHosts ?? []).map((item) => item.toLowerCase().replace(/\.$/, ""))
   if (allow.length > 0 && !allow.includes(host)) return { ok: false, reason: "不在已知客户官网里" }
-  if (!isIpLiteral(host)) {
+
+  let addresses: string[]
+  if (isIpLiteral(host)) {
+    addresses = [host]
+  } else {
     const lookupHost = options?.lookupHost ?? defaultLookup
-    let addresses: string[]
     try {
       addresses = await lookupHost(host)
     } catch {
       return { ok: false, reason: "域名没有解析到公网地址" }
     }
-    if (addresses.length === 0 || addresses.some((ip) => isBlockedAddress(ip))) return { ok: false, reason: "域名指向内网或元数据地址" }
   }
-  return { ok: true, url }
+  if (addresses.length === 0 || addresses.some((ip) => isBlockedAddress(ip))) {
+    return { ok: false, reason: "域名指向内网或元数据地址" }
+  }
+  return { ok: true, url, addresses }
+}
+
+/** 把已评估过的 URL 钉到当时解析出的公网 IP，避免 DNS 重绑定。HTTPS 仍带原 Host/SNI。 */
+export function pinUrlToAddress(url: URL, address: string): PinnedRequest {
+  const pinned = new URL(url.toString())
+  const originalHost = url.hostname
+  if (address.includes(":") && !address.startsWith("[")) pinned.hostname = `[${address}]`
+  else pinned.hostname = address
+  const headers: Record<string, string> = { Host: url.host }
+  if (url.protocol === "https:") {
+    return { url: pinned, headers, tls: { serverName: originalHost } }
+  }
+  return { url: pinned, headers }
 }
 
 export async function fetchPublicText(start: string, options: {
   allowHosts?: string[]
   lookupHost?: (host: string) => Promise<string[]>
-  request: (url: URL) => Promise<{ status: number; location: string | null; text: () => Promise<string> }>
+  request: (
+    url: URL,
+    addresses: string[],
+  ) => Promise<{ status: number; location: string | null; text: () => Promise<string> }>
 }): Promise<{ ok: true; text: string; finalUrl: string } | { ok: false; reason: string }> {
   let current = start
   for (let hop = 0; hop < 3; hop++) {
     const verdict = await assessPublicUrl(current, options)
     if (!verdict.ok) return verdict
-    const response = await options.request(verdict.url)
+    const response = await options.request(verdict.url, verdict.addresses)
     if (response.status >= 300 && response.status < 400) {
       if (!response.location) return { ok: false, reason: "跳转没有目标" }
       current = new URL(response.location, verdict.url).toString()

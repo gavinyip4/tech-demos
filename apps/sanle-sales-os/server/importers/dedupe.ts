@@ -282,6 +282,8 @@ function mergeAccountInto(db: Db, keepId: string, loseId: string) {
           .where(eq(contactPoints.id, dup.id))
           .run()
       }
+      // Clear optional FKs before delete so merge still works if foreign_keys=ON.
+      db.update(tasks).set({ contactPointId: null }).where(eq(tasks.contactPointId, point.id)).run()
       db.delete(contactPoints).where(eq(contactPoints.id, point.id)).run()
     } else {
       db.update(contactPoints).set({ accountId: keepId }).where(eq(contactPoints.id, point.id)).run()
@@ -298,6 +300,8 @@ function mergeAccountInto(db: Db, keepId: string, loseId: string) {
         .set({ contactId: dup.id })
         .where(and(eq(contactPoints.accountId, keepId), eq(contactPoints.contactId, contact.id)))
         .run()
+      db.update(enrollments).set({ contactId: dup.id }).where(eq(enrollments.contactId, contact.id)).run()
+      db.update(interactions).set({ contactId: dup.id }).where(eq(interactions.contactId, contact.id)).run()
       db.delete(contacts).where(eq(contacts.id, contact.id)).run()
     } else {
       db.update(contacts).set({ accountId: keepId }).where(eq(contacts.id, contact.id)).run()
@@ -306,7 +310,19 @@ function mergeAccountInto(db: Db, keepId: string, loseId: string) {
   }
 
   reassignNullable(db, researchItems, keepId, loseId, "research_import")
-  db.update(tradeRecords).set({ accountId: keepId }).where(eq(tradeRecords.accountId, loseId)).run()
+  // Trade import keys are market-scoped; skip losers that would collide on unique (market, import_key).
+  const keepTradeKeys = new Set(
+    db
+      .select()
+      .from(tradeRecords)
+      .where(eq(tradeRecords.accountId, keepId))
+      .all()
+      .map((row) => row.importKey),
+  )
+  for (const trade of db.select().from(tradeRecords).where(eq(tradeRecords.accountId, loseId)).all()) {
+    if (keepTradeKeys.has(trade.importKey)) db.delete(tradeRecords).where(eq(tradeRecords.id, trade.id)).run()
+    else db.update(tradeRecords).set({ accountId: keepId }).where(eq(tradeRecords.id, trade.id)).run()
+  }
   db.update(enrollments).set({ accountId: keepId }).where(eq(enrollments.accountId, loseId)).run()
   db.update(tasks).set({ accountId: keepId }).where(eq(tasks.accountId, loseId)).run()
   db.update(interactions).set({ accountId: keepId }).where(eq(interactions.accountId, loseId)).run()

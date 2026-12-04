@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm"
 import * as XLSX from "xlsx"
+import { HttpError } from "../actions"
 import type { Db } from "../db/client"
 import { accounts, settings } from "../db/schema"
 import type { Confidence } from "../db/schema"
@@ -23,7 +24,7 @@ export function shortlistConfidence(recipientType: string): { confidence: Confid
 export function buildShortlistBundles(file: string): Bundle[] {
   const wb = XLSX.readFile(file, { cellDates: true })
   const sheet = wb.Sheets["开发信导入"] ?? wb.Sheets[wb.SheetNames[0]]
-  if (!sheet) throw new Error("名单里没有工作表")
+  if (!sheet) throw new HttpError("名单里没有工作表", 400)
   const rows = XLSX.utils.sheet_to_json<Row>(sheet, { defval: "", raw: false }).filter((row) => row.customerId || row.company)
   const groups = new Map<string, Row[]>()
   const skipped: IssueIn[] = []
