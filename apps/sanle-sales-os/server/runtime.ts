@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { isNotADatabase, isUnwritableDbError, openDb, sqlitePath } from "./db/client"
 import { safeReason } from "./db/safe-log"
-import { restoreSqliteSnapshot, saveSqliteSnapshot } from "./db/snapshot"
+import { restoreSqliteSnapshot, saveSqliteSnapshot, type SnapshotRestore } from "./db/snapshot"
 import { createApp } from "./routes"
 import { ensureSeed } from "./seed"
 import { applyVerifiedContacts } from "./importers/verified-contacts"
@@ -25,22 +25,32 @@ function discardSqliteFiles(path: string) {
   rmSync(`${path}-shm`, { force: true })
 }
 
-/** Open SQLite, apply Drizzle, seed, then snapshot. A restored file that is not a database is discarded once. */
-async function bootAt(path: string) {
-  await restoreSqliteSnapshot(path)
+type Boot = { opened: ReturnType<typeof openDb>; durable: boolean }
+
+/** Open SQLite, apply Drizzle, seed, then snapshot. Never replace a stored snapshot we could not read. */
+async function bootAt(path: string): Promise<Boot> {
+  const restored: SnapshotRestore = await restoreSqliteSnapshot(path)
   try {
     const opened = openDb(path)
     finishBoot(opened.db)
+    if (restored === "protected") {
+      console.error("snapshot protected: not overwriting stored database")
+      return { opened, durable: false }
+    }
     await saveSqliteSnapshot(path, opened.sqlite)
-    return opened
+    return { opened, durable: true }
   } catch (err) {
     if (!isNotADatabase(err)) throw err
     console.error("sqlite file rejected:", safeReason(err))
     discardSqliteFiles(path)
     const opened = openDb(path)
     finishBoot(opened.db)
+    if (restored === "restored" || restored === "protected") {
+      console.error("snapshot protected: restored file was not a database")
+      return { opened, durable: false }
+    }
     await saveSqliteSnapshot(path, opened.sqlite)
-    return opened
+    return { opened, durable: true }
   }
 }
 
@@ -57,27 +67,32 @@ function finishBoot(db: Parameters<typeof ensureSeed>[0]) {
 export async function createFetch(): Promise<FetchHandler> {
   try {
     const preferred = sqlitePath()
-    let opened: Awaited<ReturnType<typeof bootAt>>
+    let booted: Boot
     try {
-      opened = await bootAt(preferred)
+      booted = await bootAt(preferred)
     } catch (err) {
       const fallback = join(tmpdir(), "sanle-sales-os.db")
       if (process.env.DB_PATH?.trim() || !isUnwritableDbError(err) || resolve(fallback) === resolve(preferred)) throw err
       console.error("sqlite path not writable:", safeReason(err))
-      opened = await bootAt(fallback)
+      booted = await bootAt(fallback)
     }
+    const opened = booted.opened
+    const durable = booted.durable
     const app = createApp(opened.db)
     const path = opened.path
 
-    let pending: ReturnType<typeof setTimeout> | null = null
-    function scheduleSnapshot() {
-      if (pending) clearTimeout(pending)
-      pending = setTimeout(() => {
-        pending = null
-        void saveSqliteSnapshot(path, opened.sqlite).catch((err) => {
-          console.error("snapshot schedule failed:", safeReason(err))
-        })
-      }, 1000)
+    let chain: Promise<void> = Promise.resolve()
+    function persist(): Promise<void> {
+      if (!durable) return Promise.resolve()
+      const run = chain.then(async () => {
+        const ok = await saveSqliteSnapshot(path, opened.sqlite)
+        if (!ok) console.error("snapshot save did not stick")
+      })
+      chain = run.then(
+        () => undefined,
+        () => undefined,
+      )
+      return run
     }
 
     return async (request: Request, server?: BunServer) => {
@@ -93,7 +108,7 @@ export async function createFetch(): Promise<FetchHandler> {
         }
       }
       const response = await app.fetch(request)
-      if (request.method !== "GET" && request.method !== "HEAD" && response.ok) scheduleSnapshot()
+      if (request.method !== "GET" && request.method !== "HEAD" && response.ok) await persist()
       return response
     }
   } catch (err) {

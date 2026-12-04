@@ -39,6 +39,28 @@ export async function sql<T = Record<string, unknown>>(text: string, params: unk
   return (await (await local).query<T>(text, params)).rows
 }
 
+/** One short-lived connection for a multi-statement snapshot. The pool is autocommit, so it cannot hold a transaction. */
+export async function withPgClient<T>(
+  fn: (query: <R = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<R[]>) => Promise<T>,
+): Promise<T> {
+  const databaseUrl = postgresUrl()
+  if (databaseUrl === "") throw new Error("postgres url missing")
+  const client = new pg.Client({
+    connectionString: databaseUrl,
+    connectionTimeoutMillis: 15_000,
+  })
+  client.on("error", (err) => {
+    console.error("postgres client:", safeReason(err))
+  })
+  await client.connect()
+  try {
+    await client.query("set statement_timeout = '120s'")
+    return await fn(async <R>(text: string, params: unknown[] = []) => (await client.query(text, params)).rows as R[])
+  } finally {
+    await client.end()
+  }
+}
+
 async function startLocal() {
   const { PGlite } = await import("@electric-sql/pglite")
   const db = new PGlite()

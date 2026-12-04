@@ -14,10 +14,27 @@ import { defaultSignature } from "./domain/signature"
 import { importBundleDir } from "./importers/bundle"
 import { accounts, competitorPrices, contactPoints, contacts, deals, enrollments, interactions, orders, quotes, researchItems, savedViews, settings, tasks, tradeRecords } from "./db/schema"
 
+function demoVersion(value: unknown): string {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value)
+  if (typeof value === "string") return value.trim().replace(/^"|"$/g, "")
+  return ""
+}
+
+/** Real imports and hand-entered contacts must survive a republish. Do not wipe or re-import the demo over them. */
+function hasCustomerWork(db: Db): boolean {
+  if (db.select().from(accounts).all().some((row) => row.dataOrigin === "real")) return true
+  if (db.select().from(contacts).all().some((row) => row.importKey.startsWith("manual:"))) return true
+  return db.select().from(contactPoints).all().some((row) => row.evidence === "手工添加" || row.evidence === "手工修改")
+}
+
 export function ensureSeed(db: Db) {
   ensureBase(db)
-  const version = String(db.select().from(settings).where(eq(settings.key, "demoBriefVersion")).get()?.value ?? "")
+  const version = demoVersion(db.select().from(settings).where(eq(settings.key, "demoBriefVersion")).get()?.value)
   if (version === "8") return
+  if (hasCustomerWork(db)) {
+    setDemoVersion(db, "8")
+    return
+  }
   const sampleDir = resolve(ROOT, "sample-data/demo")
   if (!existsSync(join(sampleDir, "market.json")) || !existsSync(join(sampleDir, "accounts.csv"))) {
     console.error("demo seed skipped: sample-data missing")

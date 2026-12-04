@@ -21,7 +21,7 @@ export function hostedRuntime(): boolean {
   return Boolean(process.env.VERCEL?.trim() || process.env.CURSOR_APP_ID?.trim())
 }
 
-/** Writable SQLite file. The publish disk is read-only; /tmp is the scratch space, and Postgres keeps the snapshot. */
+/** Writable SQLite file. The publish disk is read-only; /tmp is scratch. Postgres snapshot parts are the durable copy. */
 export function sqlitePath(): string {
   const override = process.env.DB_PATH?.trim()
   if (override) return isAbsolute(override) ? override : resolve(ROOT, override)
