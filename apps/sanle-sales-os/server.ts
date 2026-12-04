@@ -1,15 +1,24 @@
 /**
  * Host entry for Cursor/Vercel Bun framework preset.
- * Detected only as root `server.ts` (not `server/index.ts`) plus vercel.json bunVersion.
- * One Bun.serve handles /api/* and Vite dist/ (see server/routes.ts serveStatic).
+ * Detected as root `server.ts` + vercel.json `framework: bun` + `bunVersion`.
+ * Call Bun.serve synchronously at load (do not await before it) so the preset engages;
+ * Vite alone would leave the live host static and signed-in /api/* as 404「接口不存在」.
  */
 import { createFetch, maxUpload } from "./server/runtime"
 
-const fetchHandler = await createFetch()
 const hosted = Boolean(process.env.VERCEL?.trim() || process.env.CURSOR_APP_ID?.trim())
+const ready = createFetch()
+
+async function fetchHandler(
+  request: Request,
+  server?: { timeout?: (req: Request, seconds: number) => void },
+) {
+  const handler = await ready
+  return handler(request, server)
+}
 
 if (hosted) {
-  // Vercel Bun preset: call Bun.serve once at load; port/hostname are ignored on the host.
+  // Port/hostname are ignored on the host; detection only needs Bun.serve at load.
   Bun.serve({ fetch: fetchHandler })
 } else {
   Bun.serve({

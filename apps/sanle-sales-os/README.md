@@ -7,14 +7,15 @@ bun install
 bun run dev
 ```
 
-开发时是 Vite（前端）+ Bun/Hono（`/api`）两个进程。发布后只跑 `bun run build && bun run start`（入口是根目录 `server.ts` 里的 `Bun.serve`，并带 `vercel.json` 的 `bunVersion`）：一个进程同时提供 `/api/*` 和 `dist/` 前端（含 SPA 回退）。不要只部署 Vite 静态产物。
+开发时是 Vite（前端）+ Bun/Hono（`/api`）两个进程。发布后只跑 `bun run build && bun run start`（入口是根目录 `server.ts` 里的 `Bun.serve`，并带 `vercel.json` 的 `framework: bun` + `bunVersion`）：一个进程同时提供 `/api/*` 和 `dist/` 前端（含 SPA 回退）。不要只部署 Vite 静态产物。
 
 打开后默认是演示数据（邮箱都是 example.com）。导入本地客户文件：
 
 ```bash
-bun run import -- peru <上传目录>
-bun run import -- shortlist <审核通过精简名单.xlsx>
+bun run import -- peru <上传目录>            # 完整秘鲁包，或仅含「开发评分总表」的模板重排版 xlsx
+bun run import -- shortlist <精简名单.xlsx> # 工作表「开发信导入」；若是全球客户总表会自动改走 global
+bun run import -- global <全球客户总表.xlsx> # 工作表「客户总表」+ 可选交易明细
 bun run import -- bundle <含 market.json 的目录>
 ```
 
-真实数据写在 `data/`，这个目录不进 git。发布后的私有应用把这份库快照进自己的 Postgres，重启还在。演示数据和已导入数据可以切换。系统不会外发。
+真实数据写在 `data/`，这个目录不进 git；上传的真实客户行也不要提交进 `sample-data/`。发布后的私有应用把 SQLite 快照进自己的 Postgres（`app_snapshot`），重启还在。演示数据和已导入数据可以切换。系统不会外发。
