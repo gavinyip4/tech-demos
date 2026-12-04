@@ -1,18 +1,35 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { createHash, randomUUID } from "node:crypto"
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { Database } from "bun:sqlite"
 import { safeReason } from "./safe-log"
-import { sql } from "./sql"
+import { postgresUrl, withPgClient } from "./sql"
 
 const SNAPSHOT_ID = 1
 const MAGIC = "SQLite format 3"
+const CHUNK_BYTES = 48 * 1024
+const LEGACY_MAX_BYTES = 512 * 1024
 
 type SqliteLike = {
   run: (sql: string) => unknown
   serialize?: () => Uint8Array
 }
 
-const ENSURE_TABLE =
+const ENSURE_LEGACY =
   "create table if not exists app_snapshot (id integer primary key, bytes bytea not null, updated_at timestamptz not null default now())"
+const ENSURE_PART =
+  "create table if not exists app_snapshot_part (id integer not null, seq integer not null, bytes bytea not null, primary key (id, seq))"
+const ENSURE_META =
+  "create table if not exists app_snapshot_meta (id integer primary key, parts integer not null, nbytes integer not null, sha256 text not null, updated_at timestamptz not null default now())"
+
+export type SnapshotRestore = "restored" | "absent" | "protected"
+
+type Query = <R = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<R[]>
+
+function databaseConfigured() {
+  return postgresUrl() !== ""
+}
 
 /** Accept a Buffer, a bytea hex string, and only when the payload is a SQLite file. */
 export function coerceSnapshotBytes(value: unknown): Uint8Array | null {
@@ -25,8 +42,36 @@ export function coerceSnapshotBytes(value: unknown): Uint8Array | null {
   return bytes
 }
 
-function databaseConfigured() {
-  return Boolean(process.env.DATABASE_URL?.trim() || process.env.DATABASE_URL_UNPOOLED?.trim())
+function hexToBytes(hex: string): Buffer | null {
+  if (hex.length % 2 !== 0) return null
+  const bytes = Buffer.from(hex, "hex")
+  if (bytes.length * 2 !== hex.length) return null
+  return bytes
+}
+
+function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex")
+}
+
+function isSqliteDatabase(bytes: Uint8Array): boolean {
+  if (!coerceSnapshotBytes(bytes)) return false
+  const probe = join(tmpdir(), `sanle-probe-${randomUUID()}.db`)
+  try {
+    writeFileSync(probe, bytes)
+    const db = new Database(probe, { readonly: true })
+    try {
+      db.query("select count(*) as n from sqlite_master").get()
+    } finally {
+      db.close()
+    }
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(probe, { force: true })
+    rmSync(`${probe}-wal`, { force: true })
+    rmSync(`${probe}-shm`, { force: true })
+  }
 }
 
 function clearSidecars(path: string) {
@@ -34,28 +79,133 @@ function clearSidecars(path: string) {
   rmSync(`${path}-shm`, { force: true })
 }
 
-/** 发布环境把 SQLite 文件放进 Postgres，重启后还能找回。本机没设 DATABASE_URL 时什么都不做。 */
-export async function restoreSqliteSnapshot(path: string): Promise<boolean> {
-  if (!databaseConfigured()) return false
-  try {
-    await sql(ENSURE_TABLE)
-    const found = await sql<{ bytes: unknown }>("select bytes from app_snapshot where id = $1", [SNAPSHOT_ID])
-    const raw = found[0]?.bytes
-    const bytes = coerceSnapshotBytes(raw)
-    if (!bytes) {
-      if (raw != null && (typeof raw === "string" ? raw.length > 0 : true)) {
-        console.error("snapshot restore skipped: stored bytes are not a sqlite database")
+async function ensureSnapshotTables(query: Query) {
+  await query(ENSURE_LEGACY)
+  await query(ENSURE_PART)
+  await query(ENSURE_META)
+}
+
+async function readStoredBytes(query: Query): Promise<{ bytes: Uint8Array | null; stored: number }> {
+  await ensureSnapshotTables(query)
+  const meta = await query<{ parts: number | string; nbytes: number | string; sha256: string }>(
+    "select parts, nbytes, sha256 from app_snapshot_meta where id = $1",
+    [SNAPSHOT_ID],
+  )
+  let stored = 0
+  const metaRow = meta[0]
+  if (metaRow) {
+    stored = Math.max(stored, Number(metaRow.nbytes) || 0)
+    const rows = await query<{ seq: number | string; hex: string }>(
+      "select seq, encode(bytes, 'hex') as hex from app_snapshot_part where id = $1 order by seq",
+      [SNAPSHOT_ID],
+    )
+    const ordered = [...rows].sort((a, b) => Number(a.seq) - Number(b.seq))
+    if (ordered.length === Number(metaRow.parts) && ordered.length > 0) {
+      const chunks: Buffer[] = []
+      let intact = true
+      for (const row of ordered) {
+        const chunk = hexToBytes(row.hex ?? "")
+        if (!chunk) {
+          intact = false
+          break
+        }
+        chunks.push(chunk)
       }
-      return false
+      if (intact) {
+        const joined = Buffer.concat(chunks)
+        if (sha256(joined) === metaRow.sha256 && joined.length === Number(metaRow.nbytes) && isSqliteDatabase(joined)) {
+          return { bytes: joined, stored }
+        }
+      }
     }
-    mkdirSync(dirname(path), { recursive: true })
-    clearSidecars(path)
-    writeFileSync(path, bytes)
-    return true
+  }
+  const legacy = await query<{ hex: string | null; n: number | string | null }>(
+    "select encode(bytes, 'hex') as hex, octet_length(bytes) as n from app_snapshot where id = $1",
+    [SNAPSHOT_ID],
+  )
+  const legacyBytes = Number(legacy[0]?.n ?? 0) || 0
+  stored = Math.max(stored, legacyBytes)
+  const decoded = legacy[0]?.hex ? hexToBytes(legacy[0].hex) : null
+  if (decoded && isSqliteDatabase(decoded)) return { bytes: decoded, stored }
+  return { bytes: null, stored }
+}
+
+function writeRestoredFile(path: string, bytes: Uint8Array) {
+  mkdirSync(dirname(path), { recursive: true })
+  const tmp = `${path}.restore`
+  clearSidecars(path)
+  writeFileSync(tmp, bytes)
+  rmSync(path, { force: true })
+  renameSync(tmp, path)
+}
+
+/** 发布环境把 SQLite 分块放进 Postgres。还原失败时调用方不得用演示库覆盖已有快照。 */
+export async function restoreSqliteSnapshot(path: string): Promise<SnapshotRestore> {
+  if (!databaseConfigured()) return "absent"
+  try {
+    const loaded = await withPgClient((query) => readStoredBytes(query))
+    if (loaded.bytes) {
+      writeRestoredFile(path, loaded.bytes)
+      return "restored"
+    }
+    if (loaded.stored >= 100) {
+      console.error("snapshot restore skipped: stored bytes are not a usable sqlite database")
+      return "protected"
+    }
+    return "absent"
   } catch (err) {
     console.error("snapshot restore failed:", safeReason(err))
-    return false
+    return "protected"
   }
+}
+
+async function writeSnapshot(bytes: Uint8Array): Promise<boolean> {
+  const digest = sha256(bytes)
+  const parts: string[] = []
+  for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
+    parts.push(Buffer.from(bytes.subarray(offset, offset + CHUNK_BYTES)).toString("hex"))
+  }
+  await withPgClient(async (query) => {
+    await query("begin")
+    try {
+      await ensureSnapshotTables(query)
+      await query("select pg_advisory_xact_lock(7272742)")
+      for (let seq = 0; seq < parts.length; seq++) {
+        await query(
+          "insert into app_snapshot_part (id, seq, bytes) values ($1, $2, decode($3, 'hex')) on conflict (id, seq) do update set bytes = excluded.bytes",
+          [SNAPSHOT_ID, seq, parts[seq]],
+        )
+      }
+      await query("delete from app_snapshot_part where id = $1 and seq >= $2", [SNAPSHOT_ID, parts.length])
+      await query(
+        "insert into app_snapshot_meta (id, parts, nbytes, sha256, updated_at) values ($1, $2, $3, $4, now()) on conflict (id) do update set parts = excluded.parts, nbytes = excluded.nbytes, sha256 = excluded.sha256, updated_at = now()",
+        [SNAPSHOT_ID, parts.length, bytes.length, digest],
+      )
+      await query("commit")
+    } catch (err) {
+      await query("rollback").catch(() => undefined)
+      throw err
+    }
+  })
+  const check = await withPgClient((query) =>
+    query<{ sha256: string; nbytes: number | string }>("select sha256, nbytes from app_snapshot_meta where id = $1", [SNAPSHOT_ID]),
+  )
+  const row = check[0]
+  if (!row || row.sha256 !== digest || Number(row.nbytes) !== bytes.length) return false
+  if (bytes.length <= LEGACY_MAX_BYTES) {
+    try {
+      const hex = Buffer.from(bytes).toString("hex")
+      await withPgClient((query) =>
+        query(
+          "insert into app_snapshot (id, bytes, updated_at) values ($1, decode($2, 'hex'), now()) on conflict (id) do update set bytes = excluded.bytes, updated_at = now()",
+          [SNAPSHOT_ID, hex],
+        ),
+      )
+    } catch (err) {
+      console.error("snapshot legacy copy skipped:", safeReason(err))
+    }
+  }
+  return true
 }
 
 export async function saveSqliteSnapshot(path: string, sqlite: SqliteLike): Promise<boolean> {
@@ -63,22 +213,18 @@ export async function saveSqliteSnapshot(path: string, sqlite: SqliteLike): Prom
   let bytes: Uint8Array
   try {
     sqlite.run("PRAGMA wal_checkpoint(TRUNCATE)")
-    bytes = sqlite.serialize ? sqlite.serialize() : readFileSync(path)
+    const raw = sqlite.serialize ? sqlite.serialize() : readFileSync(path)
+    bytes = Buffer.from(raw)
   } catch (err) {
     console.error("snapshot read failed:", safeReason(err))
     return false
   }
-  if (!coerceSnapshotBytes(bytes)) {
+  if (!isSqliteDatabase(bytes)) {
     console.error("snapshot save skipped: sqlite bytes are not a database")
     return false
   }
   try {
-    await sql(ENSURE_TABLE)
-    await sql(
-      "insert into app_snapshot (id, bytes, updated_at) values ($1, $2, now()) on conflict (id) do update set bytes = excluded.bytes, updated_at = now()",
-      [SNAPSHOT_ID, Buffer.from(bytes)],
-    )
-    return true
+    return await writeSnapshot(bytes)
   } catch (err) {
     console.error("snapshot save failed:", safeReason(err))
     return false
