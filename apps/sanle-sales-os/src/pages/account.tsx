@@ -64,10 +64,10 @@ export function AccountPage() {
             <Light light={row.light} />
             <span className="text-xs text-muted-foreground">优先级 {row.priority.score} · {row.priority.nextAction}</span>
           </div>
-          <h1 className="mt-2 text-xl font-semibold">{row.name}</h1>
+          <h1 className="mt-2 break-words text-xl font-semibold">{row.name}</h1>
           <p className="text-sm text-muted-foreground">{row.entityType} · {row.productRoute || "未标产品路线"} {row.legalId ? `· ${row.legalId}` : ""}</p>
         </div>
-        <div className="ml-auto flex flex-wrap gap-2">
+        <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
           <Button onClick={() => enroll.mutate()} disabled={row.tier === "X"}>加入跟进节奏</Button>
           <Link className="inline-flex h-8 items-center rounded-lg border px-2.5 text-sm" to={`/quotes?account=${row.id}`}>去做报价试算</Link>
         </div>

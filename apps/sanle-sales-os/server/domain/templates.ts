@@ -28,12 +28,12 @@ export function draftCopy(input: {
   if (input.step === "S3") {
     return {
       subject: "Last note on fibre cement boards",
-      body: `${dear},\n\nI will leave it here. If someone else buys the boards, their name is enough.\n\n${question}\n\nRegards,\n${sign}`,
+      body: `${dear},\n\nI will leave it here. If someone else buys the boards, their name is enough.\n\n${question}\n\n${sign}`,
     }
   }
   return {
     subject,
-    body: `${dear},\n\n${line}\n\n${closer}\n\n${question}\n\nRegards,\n${sign}`,
+    body: `${dear},\n\n${line}\n\n${closer}\n\n${question}\n\n${sign}`,
   }
 }
 
@@ -46,10 +46,10 @@ function greet(company: string): string {
 
 function fallbackSubject(route: string): string {
   if (/地板|MFB/i.test(route)) return "Floor board or a flat wall sheet?"
-  return "Fibre cement boards from our plant"
+  return "Fibre cement boards from our factory"
 }
 
 function fallbackLine(route: string): string {
   if (/地板|MFB/i.test(route)) return "A floor board and a flat wall sheet are different products. I need to know which one you buy before I send anything."
-  return "I make non-asbestos fibre cement boards at our plant in China. One thickness is enough for me to send the right sheet."
+  return "I make non-asbestos fibre cement boards at our factory in China. One thickness is enough for me to send the right sheet."
 }

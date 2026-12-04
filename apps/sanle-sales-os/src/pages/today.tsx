@@ -77,7 +77,7 @@ export function TodayPage() {
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
-        <div className="space-y-2">
+        <div className="order-2 space-y-2 lg:order-1">
           {today.data?.items.length === 0 && <p className="text-sm text-muted-foreground">这个数据集里今天没有待办。</p>}
           {today.data?.items.map((item) => (
             <button key={item.id} onClick={() => setId(item.id)} className={`w-full rounded-xl border bg-card p-3 text-left ${task?.id === item.id ? "ring-2 ring-primary" : ""}`}>
@@ -90,7 +90,7 @@ export function TodayPage() {
             </button>
           ))}
         </div>
-        {task && <TaskPane key={task.id} task={task} onChanged={() => qc.invalidateQueries({ queryKey: ["today", origin] })} />}
+        {task && <div className="order-1 min-w-0 lg:order-2"><TaskPane key={task.id} task={task} onChanged={() => qc.invalidateQueries({ queryKey: ["today", origin] })} /></div>}
       </div>
     </div>
   )
@@ -164,7 +164,7 @@ function PaneInner(props: {
       {task.type === "outreach" ? (
         <div className="mt-4 space-y-3">
           {task.channel === "email" && <input className="h-8 w-full rounded-lg border px-2 text-sm" value={props.subject} onChange={(e) => props.setSubject(e.target.value)} />}
-          <textarea className="min-h-56 w-full rounded-lg border p-3 text-sm leading-6" value={props.body} onChange={(e) => props.setBody(e.target.value)} />
+          <textarea className="max-h-[55vh] min-h-56 w-full overflow-y-auto rounded-lg border p-3 text-base leading-6 sm:text-sm" value={props.body} onChange={(e) => props.setBody(e.target.value)} />
           <div className="rounded-lg bg-muted p-3 text-sm">
             <div className="font-medium">发出前检查清单</div>
             <ul className="mt-2 space-y-1">
@@ -175,7 +175,7 @@ function PaneInner(props: {
               <li>价格：{task.priceClear ? "规则检查没有看到价格、FOB 或交期。" : "文案里还有价格或条款，不能批准。"}</li>
               {task.noReply && <li>无回复：这一步是 S1 之后的跟进。先核对是否收到，再考虑下一封。逾期会留在队列里。</li>}
             </ul>
-            <div className="mt-3 flex flex-wrap gap-3">
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <label className="flex items-center gap-2"><input type="checkbox" checked={!!props.checklist.hook} onChange={(e) => props.setChecklist({ ...props.checklist, hook: e.target.checked })} />只用了一个钩子</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={!!props.checklist.question} onChange={(e) => props.setChecklist({ ...props.checklist, question: e.target.checked })} />只有一个明确问题</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={!!props.checklist.address} onChange={(e) => props.setChecklist({ ...props.checklist, address: e.target.checked })} />已复核收件人</label>

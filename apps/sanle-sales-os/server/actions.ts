@@ -8,6 +8,7 @@ import { diffFields, audit } from "./domain/audit"
 import { hasErrors, lintOutreach } from "./domain/outreach-lint"
 import { buildQuote, type QuoteInput } from "./domain/quote"
 import { errorCount, validateOrder, type OrderDraft } from "./domain/order-validation"
+import { defaultSignature } from "./domain/signature"
 import { draftCopy } from "./domain/templates"
 import {
   accounts,
@@ -50,7 +51,7 @@ export function ensureBase(db: Db) {
   const defaults: Record<string, unknown> = {
     marginFloorPct: 10,
     replySlaDays: 1,
-    signature: "Gavin\nSanle Group\nManufacturer of fiber cement and calcium silicate boards",
+    signature: defaultSignature(),
   }
   for (const [key, value] of Object.entries(defaults)) {
     db.insert(settings).values({ key, value }).onConflictDoNothing().run()

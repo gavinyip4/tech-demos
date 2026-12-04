@@ -413,6 +413,50 @@ export const importRuns = sqliteTable("import_runs", {
   dataOrigin: text("data_origin").$type<"real" | "sample">().notNull().default("real"),
 })
 
+export type OpportunityStage = "新询盘" | "待判断" | "跟进中" | "已转商机" | "搁置" | "不是询盘"
+export type OpportunitySource = "email" | "whatsapp" | "manual"
+
+export const opportunities = sqliteTable(
+  "opportunities",
+  {
+    id: id(),
+    accountId: text("account_id"),
+    source: text("source").$type<OpportunitySource>().notNull(),
+    title: text("title").notNull(),
+    stage: text("stage").$type<OpportunityStage>().notNull().default("新询盘"),
+    ownerId: text("owner_id"),
+    nextAction: text("next_action").notNull().default(""),
+    slaDue: text("sla_due"),
+    intent: text("intent").$type<"inquiry" | "other">().notNull().default("other"),
+    verdict: text("verdict").notNull().default("待核实"),
+    hits: text("hits", { mode: "json" }).$type<string[]>().notNull().default([]),
+    dataOrigin: text("data_origin").$type<"real" | "sample">().notNull().default("sample"),
+    importKey: text("import_key").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("opp_import").on(t.importKey), index("opp_account").on(t.accountId), index("opp_sla").on(t.slaDue)],
+)
+
+export const inboundMessages = sqliteTable(
+  "inbound_messages",
+  {
+    id: id(),
+    opportunityId: text("opportunity_id"),
+    accountId: text("account_id"),
+    channel: text("channel").$type<"email" | "whatsapp">().notNull(),
+    direction: text("direction").$type<"in" | "out">().notNull().default("in"),
+    peer: text("peer").notNull().default(""),
+    subject: text("subject").notNull().default(""),
+    body: text("body").notNull().default(""),
+    occurredAt: text("occurred_at").notNull(),
+    hits: text("hits", { mode: "json" }).$type<string[]>().notNull().default([]),
+    dataOrigin: text("data_origin").$type<"real" | "sample">().notNull().default("sample"),
+    importKey: text("import_key").notNull(),
+  },
+  (t) => [uniqueIndex("inbound_import").on(t.importKey), index("inbound_account").on(t.accountId), index("inbound_opp").on(t.opportunityId)],
+)
+
 export const dataQualityIssues = sqliteTable("data_quality_issues", {
   id: id(),
   importRunId: text("import_run_id").notNull(),

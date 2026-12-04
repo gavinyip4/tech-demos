@@ -22,7 +22,8 @@ import {
 import type { Db } from "./db/client"
 import { lookupLoading } from "./domain/quote"
 import { refreshResearch } from "./research-store"
-import { deals, markets, orders, quotes, savedViews, settings } from "./db/schema"
+import { addManualOpportunity, connectorStatus, ingestInbound, listInbox, patchOpportunity } from "./inbound"
+import { deals, markets, orders, quotes, savedViews, settings, type OpportunityStage } from "./db/schema"
 import { accountCards, accountDetail, dashboard, marketOverview, meta, orderWithIssues, qualityReport, todayQueue, type Origin } from "./queries"
 
 const quoteInput = z.object({
@@ -159,6 +160,47 @@ export function createApp(db: Db) {
     return c.json(stopEnrollment(db, c.req.param("id"), input.type))
   })
   app.post("/api/tasks/:id/done", (c) => c.json(completeTask(db, c.req.param("id"))))
+  app.get("/api/inbox", (c) => c.json(listInbox(db, originOf(c.req.query("origin")))))
+  app.get("/api/inbox/status", (c) => c.json(connectorStatus()))
+  app.post("/api/inbox/paste", async (c) => {
+    const input = await body(c, z.object({
+      channel: z.enum(["email", "whatsapp"]),
+      peer: z.string().min(1),
+      subject: z.string().optional(),
+      body: z.string().min(1),
+      accountId: z.string().nullable().optional(),
+      origin: z.enum(["sample", "real"]).optional(),
+    }))
+    return c.json(ingestInbound(db, {
+      channel: input.channel,
+      peer: input.peer,
+      subject: input.subject,
+      body: input.body,
+      accountId: input.accountId,
+      dataOrigin: input.origin ?? "real",
+      importKey: `paste:${crypto.randomUUID().slice(0, 10)}`,
+    }))
+  })
+  app.post("/api/inbound/whatsapp", async (c) => {
+    const expected = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+    if (expected && c.req.header("x-webhook-token") !== expected) return c.json({ error: "回调校验未通过" }, 401)
+    const input = await body(c, z.object({ peer: z.string().min(1), body: z.string().min(1), occurredAt: z.string().optional(), accountId: z.string().nullable().optional() }))
+    return c.json(ingestInbound(db, { channel: "whatsapp", peer: input.peer, body: input.body, occurredAt: input.occurredAt, accountId: input.accountId, dataOrigin: "real", importKey: `wa:${crypto.randomUUID().slice(0, 10)}` }))
+  })
+  app.post("/api/inbox/manual", async (c) => {
+    const input = await body(c, z.object({ title: z.string().min(1), note: z.string().optional(), accountId: z.string().nullable().optional(), origin: z.enum(["sample", "real"]).optional() }))
+    return c.json(addManualOpportunity(db, { title: input.title, note: input.note ?? "", accountId: input.accountId, dataOrigin: input.origin ?? "real" }))
+  })
+  app.patch("/api/opportunities/:id", async (c) => {
+    const input = await body(c, z.object({
+      stage: z.enum(["新询盘", "待判断", "跟进中", "已转商机", "搁置", "不是询盘"]).optional(),
+      ownerId: z.string().nullable().optional(),
+      nextAction: z.string().optional(),
+      slaDue: z.string().nullable().optional(),
+      accountId: z.string().nullable().optional(),
+    }))
+    return c.json(patchOpportunity(db, c.req.param("id"), input as { stage?: OpportunityStage }))
+  })
   app.get("/api/pipeline", (c) => {
     const cards = new Map(accountCards(db, originOf(c.req.query("origin"))).map((a) => [a.id, a]))
     const rows = db.select().from(deals).all().filter((d) => cards.has(d.accountId))

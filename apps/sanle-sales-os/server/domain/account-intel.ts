@@ -239,10 +239,10 @@ export function buildHooks(input: { productRoute: string; shipments: Shipment[];
       sanle: "做备选工厂，不要求换掉现有供应商。交期天数【待业务确认】，信里不写天数。",
       question: size ? "Which of those thicknesses do you reorder most?" : "Which thickness do you reorder most?",
       emailLine: size
-        ? `${size} flat sheets are what I can cover as a second mill. If your current plant is late on those, that is the only reason to add us. I am not asking you to drop them.`
-        : "If one mill covers your flat boards, a second plant helps when that mill is late. I am not asking you to drop them.",
-      subject: size ? `A second mill for ${size} boards` : "A second mill for your flat boards",
-      followUp: "a second mill for your flat boards",
+        ? `${size} flat sheets are what I can cover as a second factory. If your current factory is late on those, that is the only reason to add us. I am not asking you to drop them.`
+        : "If one factory covers your flat boards, a second factory helps when that factory is late. I am not asking you to drop them.",
+      subject: size ? `A second factory for ${size} boards` : "A second factory for your flat boards",
+      followUp: "a second factory for your flat boards",
     })
   }
   if (thicknesses.length) {

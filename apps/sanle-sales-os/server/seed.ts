@@ -8,31 +8,86 @@ import { buildQuote } from "./domain/quote"
 import { buildHooks, emailHook, normalizeShipment, type Shipment } from "./domain/account-intel"
 import { draftCopy } from "./domain/templates"
 import { baseResearch, saveResearch } from "./research-store"
+import { ingestInbound } from "./inbound"
+import { defaultSignature } from "./domain/signature"
 import { importBundleDir } from "./importers/bundle"
 import { accounts, competitorPrices, contactPoints, contacts, deals, enrollments, interactions, orders, quotes, researchItems, savedViews, settings, tasks, tradeRecords } from "./db/schema"
 
 export function ensureSeed(db: Db) {
   ensureBase(db)
-  const version = db.select().from(settings).where(eq(settings.key, "demoBriefVersion")).get()
-  if (version?.value === "7") return
-  if (version?.value === "4" || version?.value === "5" || version?.value === "6") {
+  const version = String(db.select().from(settings).where(eq(settings.key, "demoBriefVersion")).get()?.value ?? "")
+  if (version === "8") return
+  if (!["4", "5", "6", "7"].includes(version)) {
+    wipeSample(db)
+    importBundleDir(db, resolve(ROOT, "sample-data/demo"), "sample")
+    seedWorkflow(db)
+    ensureFloorTask(db)
+    seedSampleResearch(db)
+  } else if (version !== "7") {
     importBundleDir(db, resolve(ROOT, "sample-data/demo"), "sample")
     rewriteSampleDrafts(db)
     ensureFloorTask(db)
     seedSampleResearch(db)
-    setDemoVersion(db, "7")
-    return
   }
-  wipeSample(db)
-  importBundleDir(db, resolve(ROOT, "sample-data/demo"), "sample")
-  seedWorkflow(db)
-  ensureFloorTask(db)
-  seedSampleResearch(db)
-  setDemoVersion(db, "7")
+  ensureSignature(db)
+  rewriteSampleDrafts(db)
+  seedInbox(db)
+  setDemoVersion(db, "8")
 }
 
 function setDemoVersion(db: Db, value: string) {
   db.insert(settings).values({ key: "demoBriefVersion", value }).onConflictDoUpdate({ target: settings.key, set: { value } }).run()
+}
+
+const OLD_SIGNATURE = "Gavin\nSanle Group\nManufacturer of fiber cement and calcium silicate boards"
+
+function ensureSignature(db: Db) {
+  const current = String(db.select().from(settings).where(eq(settings.key, "signature")).get()?.value ?? "")
+  if (!current || current === OLD_SIGNATURE || current.includes("second mill") || current.includes("second factory")) {
+    const value = defaultSignature()
+    db.insert(settings).values({ key: "signature", value }).onConflictDoUpdate({ target: settings.key, set: { value } }).run()
+  }
+}
+
+function seedInbox(db: Db) {
+  const byImport = (key: string) => db.select().from(accounts).all().find((row) => row.importKey === key)
+  const harbor = byImport("demo-harbor")
+  const floor = byImport("demo-floor")
+  ingestInbound(db, {
+    channel: "email",
+    peer: "buyer@example.com",
+    subject: "6mm for a wet room",
+    body: "Can you be a second factory for 6mm fiber cement boards? The wall stays wet.",
+    occurredAt: "2026-11-20T09:00:00.000Z",
+    accountId: harbor?.id,
+    dataOrigin: "sample",
+    importKey: "mail:harbor-wet",
+  })
+  ingestInbound(db, {
+    channel: "email",
+    peer: "buyer@unknown.example",
+    subject: "Fire-rated board",
+    body: "Do you make calcium silicate board for a fire-rated partition?",
+    occurredAt: new Date().toISOString(),
+    dataOrigin: "sample",
+    importKey: "mail:unmatched-fire",
+  })
+  ingestInbound(db, {
+    channel: "whatsapp",
+    peer: "Demo Floor buyer",
+    body: "Humidity and termites in the floor. Do you make inorganic flooring?",
+    accountId: floor?.id,
+    dataOrigin: "sample",
+    importKey: "wa:floor-humidity",
+  })
+  ingestInbound(db, {
+    channel: "whatsapp",
+    peer: "Demo Harbor buyer",
+    body: "Thanks, file received.",
+    accountId: harbor?.id,
+    dataOrigin: "sample",
+    importKey: "wa:harbor-thanks",
+  })
 }
 
 function wipeSample(db: Db) {

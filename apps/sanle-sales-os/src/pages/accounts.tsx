@@ -50,18 +50,18 @@ export function AccountsPage() {
           <h1 className="text-xl font-semibold">客户</h1>
           <p className="text-sm text-muted-foreground">按「先联系谁」排序。分数看采购信号、联系点把握和近期活跃，不是授信。</p>
         </div>
-        <input className={`${inputCls} max-w-xs`} placeholder="搜索公司" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className={`${inputCls} w-full sm:max-w-xs`} placeholder="搜索公司" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <div className="flex flex-wrap gap-2">
-        <select className={inputCls + " w-auto"} value={params.get("tier") ?? ""} onChange={(e) => set("tier", e.target.value)}>
+        <select className={inputCls + " w-full sm:w-auto"} value={params.get("tier") ?? ""} onChange={(e) => set("tier", e.target.value)}>
           <option value="">全部分层</option>
           {["A", "B", "C", "X"].map((t) => <option key={t}>{t}</option>)}
         </select>
-        <select className={inputCls + " w-auto"} value={params.get("stage") ?? ""} onChange={(e) => set("stage", e.target.value)}>
+        <select className={inputCls + " w-full sm:w-auto"} value={params.get("stage") ?? ""} onChange={(e) => set("stage", e.target.value)}>
           <option value="">全部阶段</option>
           {STAGES.map((s) => <option key={s}>{s}</option>)}
         </select>
-        <select className={inputCls + " w-auto"} value={params.get("action") ?? ""} onChange={(e) => set("action", e.target.value)}>
+        <select className={inputCls + " w-full sm:w-auto"} value={params.get("action") ?? ""} onChange={(e) => set("action", e.target.value)}>
           <option value="">全部下一步</option>
           {["发 S1 邮件", "先做内部查重", "补联系人", "核实联系点", "已有节奏", "排除"].map((s) => <option key={s}>{s}</option>)}
         </select>
@@ -75,7 +75,7 @@ export function AccountsPage() {
               <Light light={card.light} />
               <span className="ml-auto text-xs text-muted-foreground">{card.marketCode}</span>
             </div>
-            <div className="mt-2 font-medium leading-snug">{card.name}</div>
+            <div className="mt-2 break-words font-medium leading-snug">{card.name}</div>
             <div className="mt-1 text-xs text-muted-foreground">{card.entityType} · {card.productRoute || "路线未标"}</div>
             <div className="mt-3 flex items-end justify-between">
               <div>

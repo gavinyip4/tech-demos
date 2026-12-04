@@ -138,6 +138,22 @@ v5 评分（满分 100：产品匹配 30 + 样本规模 25 + 近期 15 + 持续 
 
 刷新不是监控。没有抓到的渠道写未找到，不编价格。
 
+## 10. 询盘收件箱、签名和手机
+
+签名固定这一句，改 `server/domain/signature.ts` 里的 `SIGNATURE_TAGLINE` 就能换：
+
+`Boards that hold up to humidity, termites and fire — with factory backup when supply slips.`
+
+中文对照（不写进信）：板要扛得住潮湿、白蚁和火；供货一滑，还有工厂顶上。
+
+英文开发信里的供应方用 factory，不用 mill。潮湿、白蚁、防火来自知识库（防潮防霉、防霉防白蚁、A 级防火），签名不写认证编号，也不写价格。
+
+询盘是单独的管道，不代替商机看板。邮件 IMAP、Gmail、邮件 API、WhatsApp 企业号都先占位。密钥没配时用演示线程。粘贴对话和 `POST /api/inbound/whatsapp` 只入库。规则命中标「待核实」，并给出阶段、负责人、下一步和 SLA。不会自动回复。
+
+以后若接线上，代码会读这些环境变量，值不入库：`MAIL_IMAP_HOST`、`MAIL_IMAP_USER`、`MAIL_IMAP_PASSWORD`、`WHATSAPP_ACCESS_TOKEN`、`WHATSAPP_WEBHOOK_VERIFY_TOKEN`。Gmail 的 OAuth 名字还没读，先不绑。
+
+手机上今日工作先出草稿，客户列表和询盘改成单列，导航可以横滑。仍不好用的地方：商机看板要横滑、地图和报价试算的宽表、数据导入页、图表横轴上的长名字。
+
 ## 7. 再评估点
 
 第一条端到端切片（导入 → 今日工作 → 审批 → 手动已发 → 下次日期）跑通后，再回看是否需要邮箱收信解析、西语模板和多用户。

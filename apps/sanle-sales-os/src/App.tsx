@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes } from "react-router"
 import { Shell } from "@/components/shell"
 import { OriginProvider } from "@/origin"
 import { AccountPage } from "@/pages/account"
+import { InboxPage } from "@/pages/inbox"
 import { AccountsPage } from "@/pages/accounts"
 import { DataPage } from "@/pages/data"
 import { MarketPage } from "@/pages/market"
@@ -21,6 +22,7 @@ export default function App() {
           <Routes>
             <Route element={<Shell />}>
               <Route index element={<TodayPage />} />
+              <Route path="inbox" element={<InboxPage />} />
               <Route path="accounts" element={<AccountsPage />} />
               <Route path="accounts/:id" element={<AccountPage />} />
               <Route path="pipeline" element={<PipelinePage />} />

@@ -11,6 +11,8 @@ import { priorityOf } from "../server/domain/priority"
 import { buildQuote, lookupLoading } from "../server/domain/quote"
 import { buildHooks, chinaPrices, emailHook, parseSpec, researchBrief } from "../server/domain/account-intel"
 import { competitorShift } from "../server/domain/research"
+import { detectInquiry } from "../server/domain/inquiry"
+import { SIGNATURE_TAGLINE, defaultSignature } from "../server/domain/signature"
 import { draftCopy } from "../server/domain/templates"
 import { openDb } from "../server/db/client"
 import { importBundleDir } from "../server/importers/bundle"
@@ -121,6 +123,8 @@ describe("account intel", () => {
     expect(chosen?.code).toBe("second-source")
     const draft = draftCopy({ step: "S1", channel: "email", company: "Demo Harbor Boards（演示海湾建材）", market: "your market", productRoute: "4/6mm 平板", signature: "Gavin\nSanle Group", hookLine: chosen?.emailLine, question: chosen?.question, subjectLine: chosen?.subject, followUp: chosen?.followUp })
     expect(draft.body).toContain("Dear Demo Harbor team")
+    expect(chosen?.emailLine.toLowerCase()).toContain("factory")
+    expect(chosen?.emailLine.toLowerCase()).not.toContain("mill")
     expect(draft.body).toContain(chosen?.question)
     expect(draft.body).not.toContain("1)")
     expect(draft.body.toLowerCase()).not.toContain("i will not guess")
@@ -177,6 +181,25 @@ describe("account intel", () => {
     expect(example?.recentShare).toBe(1)
     expect(other?.priorShare).toBe(0.5)
     expect(other?.recentCount).toBe(0)
+  })
+})
+
+describe("inbound", () => {
+  test("signature uses the locked factory tagline", () => {
+    const sign = defaultSignature()
+    expect(sign).toContain("Best regards,")
+    expect(sign).toContain(SIGNATURE_TAGLINE)
+    expect(sign).toContain("WhatsApp: +8618988677566")
+    expect(sign).toContain("https://www.sanlejt.com/")
+    expect(sign.toLowerCase()).not.toContain("mill")
+    const draft = draftCopy({ step: "S1", channel: "email", company: "Demo Harbor Boards", market: "your market", productRoute: "平板", signature: sign, hookLine: "We can cover 6 mm as a second factory.", question: "Which thickness do you reorder most?" })
+    expect(draft.body).toContain(SIGNATURE_TAGLINE)
+    expect(draft.body.toLowerCase()).not.toContain("mill")
+  })
+
+  test("inquiry rules stay unverified and ignore a thank-you", () => {
+    expect(detectInquiry("Can you be a second factory for a wet room?").inquiry).toBe(true)
+    expect(detectInquiry("Thanks, file received.").inquiry).toBe(false)
   })
 })
 
