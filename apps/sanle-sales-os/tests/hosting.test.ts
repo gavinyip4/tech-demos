@@ -70,6 +70,8 @@ describe("production hosting routes", () => {
     expect(existsSync(join(appRoot, "server.ts"))).toBe(true)
     const entry = readFileSync(join(appRoot, "server.ts"), "utf8")
     expect(entry.includes("Bun.serve")).toBe(true)
+    // publish-app requires a direct hono import in the entry file (transitive does not count).
+    expect(/from\s+["']hono["']/.test(entry)).toBe(true)
     // Bun.serve must run at load, not only after top-level await, or the host may miss the preset.
     expect(entry.includes("await createFetch()")).toBe(false)
     expect(entry.includes("const ready = createFetch()")).toBe(true)
