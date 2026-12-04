@@ -61,7 +61,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       credentials: "include",
       headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
     })
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") throw err
+    if (err instanceof Error && err.name === "TimeoutError") throw new ApiError("读取超时，请稍后重试")
     throw new ApiError("网络中断，请确认已登录后重试")
   }
   const data = await readJson(res)
