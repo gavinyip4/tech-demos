@@ -1,5 +1,6 @@
 import { eq, inArray } from "drizzle-orm"
-import { resolve } from "node:path"
+import { existsSync } from "node:fs"
+import { join, resolve } from "node:path"
 import { ROOT, type Db } from "./db/client"
 import { ensureBase, saveDeal, saveOrder } from "./actions"
 import { addDays, todayStr } from "./domain/dates"
@@ -17,14 +18,19 @@ export function ensureSeed(db: Db) {
   ensureBase(db)
   const version = String(db.select().from(settings).where(eq(settings.key, "demoBriefVersion")).get()?.value ?? "")
   if (version === "8") return
+  const sampleDir = resolve(ROOT, "sample-data/demo")
+  if (!existsSync(join(sampleDir, "market.json")) || !existsSync(join(sampleDir, "accounts.csv"))) {
+    console.error("demo seed skipped: sample-data missing")
+    return
+  }
   if (!["4", "5", "6", "7"].includes(version)) {
     wipeSample(db)
-    importBundleDir(db, resolve(ROOT, "sample-data/demo"), "sample")
+    importBundleDir(db, sampleDir, "sample")
     seedWorkflow(db)
     ensureFloorTask(db)
     seedSampleResearch(db)
   } else if (version !== "7") {
-    importBundleDir(db, resolve(ROOT, "sample-data/demo"), "sample")
+    importBundleDir(db, sampleDir, "sample")
     rewriteSampleDrafts(db)
     ensureFloorTask(db)
     seedSampleResearch(db)

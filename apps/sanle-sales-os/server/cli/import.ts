@@ -1,4 +1,4 @@
-import { DB_PATH, getDb } from "../db/client"
+import { getDb } from "../db/client"
 import { saveSqliteSnapshot } from "../db/snapshot"
 import { ensureBase } from "../actions"
 import { importBundleDir } from "../importers/bundle"
@@ -46,4 +46,4 @@ if (cmd === "peru") {
   console.error("未知命令")
   process.exit(1)
 }
-await saveSqliteSnapshot(DB_PATH, opened.sqlite)
+await saveSqliteSnapshot(opened.path, opened.sqlite)

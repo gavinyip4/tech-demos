@@ -1,9 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { openDb } from "../server/db/client"
+import { projectRoot, sqlitePath, openDb } from "../server/db/client"
+import { safeReason } from "../server/db/safe-log"
+import { coerceSnapshotBytes } from "../server/db/snapshot"
 import { createApp } from "../server/routes"
+import { createFetch } from "../server/runtime"
 
 const appRoot = resolve(import.meta.dirname, "..")
 
@@ -82,9 +85,13 @@ describe("production hosting routes", () => {
     const vercel = JSON.parse(readFileSync(join(appRoot, "vercel.json"), "utf8")) as {
       bunVersion?: string
       framework?: string
+      functions?: { "server.ts"?: { includeFiles?: string } }
     }
     expect(vercel.bunVersion).toBe("1.4.x")
     expect(vercel.framework).toBe("bun")
+    const includeFiles = vercel.functions?.["server.ts"]?.includeFiles ?? ""
+    expect(includeFiles.includes("server/db/migrations/**")).toBe(true)
+    expect(includeFiles.includes("sample-data/**")).toBe(true)
     const pkg = JSON.parse(readFileSync(join(appRoot, "package.json"), "utf8")) as { scripts: { start: string } }
     expect(pkg.scripts.start).toBe("bun server.ts")
   })
@@ -110,4 +117,125 @@ describe("production hosting routes", () => {
     expect(body.error.includes("Internal Server Error")).toBe(false)
     rmSync(boomDir, { recursive: true, force: true })
   })
+
+  test("sqlite path stays in data/ locally and moves to tmp when hosted", () => {
+    const prev = { VERCEL: process.env.VERCEL, CURSOR_APP_ID: process.env.CURSOR_APP_ID, DB_PATH: process.env.DB_PATH }
+    delete process.env.VERCEL
+    delete process.env.CURSOR_APP_ID
+    delete process.env.DB_PATH
+    try {
+      expect(sqlitePath()).toBe(resolve(projectRoot(), "data/app.db"))
+      process.env.VERCEL = "1"
+      expect(sqlitePath().startsWith(tmpdir())).toBe(true)
+      expect(sqlitePath().includes("data/app.db")).toBe(false)
+    } finally {
+      restoreEnv(prev)
+    }
+  })
+
+  test("logs keep a short reason and drop database urls", () => {
+    const reason = safeReason(new Error("connect failed postgres://user:secret@db.internal/sanle password=hunter2"))
+    expect(reason.includes("postgres://")).toBe(false)
+    expect(reason.includes("hunter2")).toBe(false)
+    expect(reason.includes("[redacted]")).toBe(true)
+  })
+
+  test("snapshot bytes must be a sqlite file", () => {
+    expect(coerceSnapshotBytes(Buffer.from("hello"))).toBeNull()
+    expect(coerceSnapshotBytes("\\x68656c6c6f")).toBeNull()
+    const header = Buffer.from("SQLite format 3\0ok")
+    expect(coerceSnapshotBytes(header)?.byteLength).toBe(header.length)
+    expect(coerceSnapshotBytes(`\\x${header.toString("hex")}`)?.byteLength).toBe(header.length)
+  })
+
+  test("createFetch boots a writable sqlite file and returns JSON", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sanle-boot-"))
+    const prev = { VERCEL: process.env.VERCEL, CURSOR_APP_ID: process.env.CURSOR_APP_ID, DB_PATH: process.env.DB_PATH, DATABASE_URL: process.env.DATABASE_URL, DATABASE_URL_UNPOOLED: process.env.DATABASE_URL_UNPOOLED }
+    delete process.env.VERCEL
+    delete process.env.CURSOR_APP_ID
+    delete process.env.DATABASE_URL
+    delete process.env.DATABASE_URL_UNPOOLED
+    process.env.DB_PATH = join(dir, "app.db")
+    try {
+      const handler = await createFetch()
+      const health = await handler(new Request("http://local/api/health"))
+      expect(health.status).toBe(200)
+      expect(await health.json()).toEqual({ ok: true })
+      const status = await handler(new Request("http://local/api/import/status"))
+      expect(status.status).toBe(200)
+      const body = await status.json() as Record<string, unknown>
+      expect(typeof body.realAccounts).toBe("number")
+      expect(body.error).toBeUndefined()
+    } finally {
+      restoreEnv(prev)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("a not-a-database file is replaced and boot still returns JSON", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sanle-notadb-"))
+    const prev = { VERCEL: process.env.VERCEL, DB_PATH: process.env.DB_PATH, DATABASE_URL: process.env.DATABASE_URL, DATABASE_URL_UNPOOLED: process.env.DATABASE_URL_UNPOOLED }
+    delete process.env.VERCEL
+    delete process.env.DATABASE_URL
+    delete process.env.DATABASE_URL_UNPOOLED
+    const path = join(dir, "app.db")
+    writeFileSync(path, Buffer.from("SQLite format 3\0not-a-database"))
+    process.env.DB_PATH = path
+    try {
+      const handler = await createFetch()
+      const health = await handler(new Request("http://local/api/health"))
+      expect(health.status).toBe(200)
+      expect(await health.json()).toEqual({ ok: true })
+    } finally {
+      restoreEnv(prev)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("read-only data directory boots from tmp instead of the Chinese boot error", async () => {
+    const dataDir = join(projectRoot(), "data")
+    mkdirSync(dataDir, { recursive: true })
+    chmodSync(dataDir, 0o555)
+    const prev = { VERCEL: process.env.VERCEL, CURSOR_APP_ID: process.env.CURSOR_APP_ID, DB_PATH: process.env.DB_PATH, DATABASE_URL: process.env.DATABASE_URL, DATABASE_URL_UNPOOLED: process.env.DATABASE_URL_UNPOOLED }
+    delete process.env.VERCEL
+    delete process.env.CURSOR_APP_ID
+    delete process.env.DB_PATH
+    delete process.env.DATABASE_URL
+    delete process.env.DATABASE_URL_UNPOOLED
+    try {
+      const handler = await createFetch()
+      const health = await handler(new Request("http://local/api/health"))
+      expect(health.status).toBe(200)
+      expect(await health.json()).toEqual({ ok: true })
+    } finally {
+      chmodSync(dataDir, 0o755)
+      restoreEnv(prev)
+    }
+  })
+
+  test("an explicit unwritable DB_PATH is a real boot failure", async () => {
+    const locked = join(tmpdir(), "sanle-ro-db")
+    mkdirSync(locked, { recursive: true })
+    chmodSync(locked, 0o555)
+    const prev = { DB_PATH: process.env.DB_PATH, DATABASE_URL: process.env.DATABASE_URL, DATABASE_URL_UNPOOLED: process.env.DATABASE_URL_UNPOOLED }
+    delete process.env.DATABASE_URL
+    delete process.env.DATABASE_URL_UNPOOLED
+    process.env.DB_PATH = join(locked, "app.db")
+    try {
+      const handler = await createFetch()
+      const health = await handler(new Request("http://local/api/health"))
+      expect(health.status).toBe(503)
+      expect(await health.json()).toEqual({ error: "服务启动失败，请稍后刷新重试" })
+    } finally {
+      chmodSync(locked, 0o755)
+      restoreEnv(prev)
+    }
+  })
 })
+
+function restoreEnv(prev: Record<string, string | undefined>) {
+  for (const [key, value] of Object.entries(prev)) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+}

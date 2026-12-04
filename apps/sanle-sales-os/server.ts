@@ -8,6 +8,7 @@
  * Vite alone would leave the live host static and signed-in /api/* as 404「接口不存在」.
  */
 import { Hono } from "hono"
+import { safeReason } from "./server/db/safe-log"
 import { createFetch, maxUpload } from "./server/runtime"
 
 /** Re-export so the direct `hono` import stays a live binding for host detection. */
@@ -25,7 +26,7 @@ async function fetchHandler(
     const handler = await ready
     return await handler(request, server)
   } catch (err) {
-    console.error(err)
+    console.error("request failed:", safeReason(err))
     const message =
       err instanceof Error && /启动|snapshot|migrate|database|boot/i.test(err.message)
         ? "服务启动失败，请稍后刷新重试"
