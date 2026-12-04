@@ -10,3 +10,4 @@ cd apps/<slug> && bun install && bun run dev
 
 | Slug | Tech | Date | PR |
 | --- | --- | --- | --- |
+| sanle-sales-os | Bun, Vite, shadcn, SQLite | 2026-12-03 | https://github.com/gavinyip4/tech-demos/pull/1 |

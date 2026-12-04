@@ -1,0 +1,10 @@
+account_key,role,kind,value,confidence,evidence,is_generic,source_url,source_name,note,do_not_contact,checked_at
+demo-harbor,采购公共入口,email,buyer@example.com,verified,演示用公司入口,1,https://example.com,示例站,演示数据,0,2026-12-01
+demo-coast,销售线索,email,sales.lead@example.com,probable,演示用较可能邮箱,0,https://example.com,示例站,未做投递验证,0,2026-12-01
+demo-coast,WhatsApp,whatsapp,+0 000 000 0002,probable,演示号码,1,https://example.com,示例站,公司号不是个人号,0,2026-12-01
+demo-retail,客服,email,info@example.com,verified,演示用公共邮箱,1,https://example.com,示例站,需要转发采购,0,2026-12-01
+demo-selva,未核实,email,guess@example.com,unverified,演示用未核实,0,https://example.com,示例站,审批默认拦住,0,2026-12-01
+demo-drywall,项目,email,projects@example.com,verified,演示用公司入口,0,https://example.com,示例站,演示数据,0,2026-12-01
+demo-project,工程,email,ops@example.com,verified,演示用公司入口,0,https://example.com,示例站,演示数据,0,2026-12-01
+demo-replied,采购,email,reply@example.com,verified,演示用公司入口,0,https://example.com,示例站,已回复,0,2026-12-01
+demo-floor,品类,email,floors@example.com,probable,演示用较可能邮箱,0,https://example.com,示例站,演示数据,0,2026-12-01

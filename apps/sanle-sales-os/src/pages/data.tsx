@@ -1,0 +1,143 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { ApiError, api, upload } from "@/lib/api"
+import { useOrigin } from "@/origin"
+
+type Report = {
+  runs: { id: string; adapter: string; startedAt: string; counts: Record<string, number> | null; status: string }[]
+  issues: { id: string; severity: string; kind: string; detail: string }[]
+}
+
+type Status = { realAccounts: number; sampleAccounts: number; localPack: boolean }
+
+type ShortlistResult = { markets: { code: string; nameZh: string; accounts: number; points: number }[] }
+type PeruResult = { accounts: number; points: number; trades: number; issues: number; shortlist: ShortlistResult | null }
+
+const SEV: Record<string, string> = { high: "高", medium: "中", low: "低", info: "说明" }
+
+export function DataPage() {
+  const { origin, setOrigin } = useOrigin()
+  const qc = useQueryClient()
+  const report = useQuery({ queryKey: ["quality", origin], queryFn: () => api<Report>(`/api/quality?origin=${origin}`) })
+  const status = useQuery({ queryKey: ["import-status"], queryFn: () => api<Status>("/api/import/status") })
+  const [message, setMessage] = useState("")
+  const [error, setError] = useState("")
+  const grouped = new Map<string, number>()
+  for (const issue of report.data?.issues ?? []) grouped.set(issue.severity, (grouped.get(issue.severity) ?? 0) + 1)
+
+  function done(text: string) {
+    setError("")
+    setMessage(text)
+    setOrigin("real")
+    qc.invalidateQueries()
+  }
+
+  const shortlist = useMutation({
+    mutationFn: (file: File) => {
+      const body = new FormData()
+      body.set("file", file)
+      return upload<ShortlistResult>("/api/import/shortlist", body)
+    },
+    onSuccess: (result) => done(result.markets.map((item) => `${item.nameZh} ${item.accounts} 家、${item.points} 个联系点`).join("；")),
+    onError: (err) => setError(err instanceof ApiError ? err.message : "上传失败"),
+  })
+
+  const peru = useMutation({
+    mutationFn: (files: File[]) => {
+      const body = new FormData()
+      for (const file of files) body.append("file", file)
+      return upload<PeruResult>("/api/import/peru", body)
+    },
+    onSuccess: (result) => {
+      const extra = result.shortlist ? `。精简名单 ${result.shortlist.markets.map((item) => `${item.nameZh} ${item.accounts} 家`).join("、")}` : ""
+      done(`秘鲁 ${result.accounts} 家、${result.points} 个联系点、${result.trades} 条提单${extra}`)
+    },
+    onError: (err) => setError(err instanceof ApiError ? err.message : "上传失败"),
+  })
+
+  const local = useMutation({
+    mutationFn: () => api<PeruResult>("/api/import/local-pack", { method: "POST" }),
+    onSuccess: (result) => {
+      const extra = result.shortlist ? `。精简名单 ${result.shortlist.markets.map((item) => `${item.nameZh} ${item.accounts} 家`).join("、")}` : ""
+      done(`已从本机目录导入。秘鲁 ${result.accounts} 家${extra}`)
+    },
+    onError: (err) => setError(err instanceof ApiError ? err.message : "本机目录导入失败"),
+  })
+
+  const busy = shortlist.isPending || peru.isPending || local.isPending
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-xl font-semibold">数据</h1>
+        <p className="text-sm text-muted-foreground">右上角「演示」是合成客户。「已导入」才是秘鲁、加纳、肯尼亚。上传成功后会自动切过去。系统不外发。</p>
+      </div>
+      <section className="space-y-3 rounded-xl border bg-card p-4">
+        <h2 className="text-sm font-semibold">加纳 / 肯尼亚精简名单</h2>
+        <p className="text-sm text-muted-foreground">选一个 xlsx：工作表名叫「开发信导入」。文件名里带「开发信」或「精简名单」。</p>
+        <label className="block text-sm">
+          <input
+            className="block w-full text-sm"
+            type="file"
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            disabled={busy}
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              event.target.value = ""
+              if (file) shortlist.mutate(file)
+            }}
+          />
+        </label>
+      </section>
+      <section className="space-y-3 rounded-xl border bg-card p-4">
+        <h2 className="text-sm font-semibold">秘鲁包</h2>
+        <p className="text-sm text-muted-foreground">可以一次选多个文件，也可以选一个 zip。zip 里如果同时有精简名单，会一起导入。</p>
+        <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+          <li>dd_results.json</li>
+          <li>cleaned_records.csv</li>
+          <li>秘鲁_纤维水泥板_潜在进口商核验名单_2026-12.xlsx</li>
+          <li>秘鲁_联系方式交叉核验_2026-12.xlsx</li>
+          <li>可选：crm_check.json、expodeco_2025.txt。不用传 pdf。</li>
+        </ul>
+        <label className="block text-sm">
+          <input
+            className="block w-full text-sm"
+            type="file"
+            multiple
+            accept=".zip,.csv,.xlsx,.json,.txt,application/zip"
+            disabled={busy}
+            onChange={(event) => {
+              const files = [...(event.target.files ?? [])]
+              event.target.value = ""
+              if (files.length) peru.mutate(files)
+            }}
+          />
+        </label>
+      </section>
+      {status.data?.localPack && (
+        <section className="space-y-2 rounded-xl border bg-card p-4">
+          <h2 className="text-sm font-semibold">本机目录</h2>
+          <p className="text-sm text-muted-foreground">只在这台开发机上出现。发布后的网站没有这个按钮，请用上面的上传。</p>
+          <Button disabled={busy} onClick={() => local.mutate()}>{local.isPending ? "正在导入…" : "从本机目录导入秘鲁和精简名单"}</Button>
+        </section>
+      )}
+      {busy && <p className="text-sm text-muted-foreground">正在导入，请稍等。</p>}
+      {message && <p className="text-sm">{message}。客户列表已切到「已导入」。</p>}
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      <p className="text-xs text-muted-foreground">已导入 {status.data?.realAccounts ?? "…"} 家，演示 {status.data?.sampleAccounts ?? "…"} 家。当前查看：{origin === "real" ? "已导入" : "演示"}。</p>
+      <div className="flex gap-3 text-sm">
+        {[...grouped.entries()].map(([k, n]) => <span key={k} className="rounded-full bg-card px-3 py-1 ring-1 ring-foreground/10">{SEV[k] ?? k} {n}</span>)}
+      </div>
+      <ul className="space-y-2">
+        {report.data?.issues.map((issue) => (
+          <li key={issue.id} className="rounded-lg border bg-card px-3 py-2 text-sm">
+            <span className="mr-2 text-xs text-muted-foreground">{SEV[issue.severity]}</span>
+            {issue.detail}
+          </li>
+        ))}
+      </ul>
+      {report.data?.issues.length === 0 && <p className="text-sm text-muted-foreground">这一侧还没有导入记录。</p>}
+    </div>
+  )
+}

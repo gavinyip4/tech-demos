@@ -1,0 +1,11 @@
+import_key,name,legal_id,legal_id_type,entity_type,product_route,website,address,city,tier,rating_raw,tier_legacy,score,light,summary,entry_point,warning,tags,records,usd,kg,last_date,first_date,china_records,origins,active_days
+demo-harbor,Demo Harbor Boards（演示海湾建材）,D-1001,DEMO,建材分销,4/6mm 平板,https://example.com,1 Example Wharf,演示港,A,S级,A优先,86,绿,演示数据：持续采购 4mm 和 6mm 平板。,先问补货厚度和港口。,,零售,9,120000,400000,2026-08-06,2025-02-01,9,中国,5
+demo-coast,CostaBuild Supply（演示海岸分销）,D-1002,DEMO,干法施工分销,外墙板,https://example.com,2 Example Road,演示港,A,S级,B跟进,74,黄,演示数据：在做外墙系统，不宜用素板低价替换。,先问表面和项目认证。,现有品牌绑定,外墙,6,88000,150000,2026-09-01,2025-06-01,0,智利,4
+demo-retail,Pacific Retail Demo（演示零售集团）,D-1003,DEMO,建材连锁,零售补货,https://example.com,3 Example Ave,演示城,B,B级,B跟进,61,黄,演示数据：连锁补货看包装和厚度是否一致。,走公司总机转品类。,,零售,4,42000,90000,2025-11-02,2024-08-01,2,中国,3
+demo-facade,Andes Facade Studio（演示外墙工作室）,D-1004,DEMO,外墙项目,外墙板,https://example.com,4 Example St,演示城,B,A级,A优先,66,黄,演示数据：项目型客户，公开渠道还没核到联系人。,先补联系人再写开发信。,,项目,2,30000,20000,2026-04-12,2026-01-09,0,意大利,2
+demo-selva,Selva Materials Demo（演示雨林供应）,D-1005,DEMO,区域批发,4.5mm 平板,https://example.com,5 Example Rd,演示县,C,C级,C观察,48,黄,演示数据：只有一个未核实邮箱。,先核实再发。,,批发,1,8000,12000,2024-12-01,2024-12-01,1,中国,1
+demo-logistics,Northline Forwarding（演示物流抬头）,D-1006,DEMO,物流货代,非目标,,6 Example Dock,演示港,X,X级,剔除,,红,演示数据：物流抬头，不是终端买家。,不进入开发队列。,,物流,3,0,1000,2026-01-01,2025-01-01,0,中国,2
+demo-drywall,Metro Drywall Demo（演示干墙公司）,D-1007,DEMO,干墙分销,6mm 平板,https://example.com,7 Example Blvd,演示城,A,A级,A优先,70,绿,演示数据：干墙渠道里的水泥板补充需求。,先分清备货还是项目。,,干墙,5,56000,110000,2026-07-19,2025-03-03,3,中国,4
+demo-project,Summit Projects Demo（演示工程公司）,D-1008,DEMO,工程承包,6/8mm 平板,https://example.com,8 Example Plaza,演示城,B,B级,B跟进,55,黄,演示数据：正在走 PI，清单里故意留了错误给校验演示。,先核对柜量和港口。,,项目,2,15000,30000,2025-09-09,2025-05-05,0,哥伦比亚,2
+demo-replied,Reply Example Co（演示已回复客户）,D-1009,DEMO,进口批发,6mm 平板,https://example.com,9 Example Lane,演示港,A,A级,A优先,72,绿,演示数据：客户已回复，节奏应停止。,24 小时内回规格问题。,,批发,4,64000,140000,2026-10-02,2025-10-02,4,中国,4
+demo-floor,Demo Floor Supply（演示地面材料）,D-1010,DEMO,地面材料分销,无机地板,https://example.com,10 Example Floor,演示城,B,B级,B跟进,58,黄,演示数据：货描里有 SPC 和瓷砖，用来看无机地板钩子。不是真实客户。,先问地面是 SPC、瓷砖，还是湿区地面。,,地面,2,0,0,2026-04-02,2025-08-01,0,中国,2
