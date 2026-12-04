@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import type { Db } from "./db/client"
 import { buildHooks, chinaPrices, emailHook, normalizeShipment, researchBrief, type Shipment } from "./domain/account-intel"
 import { toUsdPerKg } from "./domain/usd-per-kg"
@@ -52,60 +52,95 @@ function usable(p: { doNotContact: boolean; deliveryStatus: string }) {
   return !p.doNotContact && (p.deliveryStatus === "unknown" || p.deliveryStatus === "ok")
 }
 
-export function accountCards(db: Db, origin: Origin) {
-  const { acc, points, ens } = readModel(db, origin)
+type AccountRow = typeof accounts.$inferSelect
+type PointRow = typeof contactPoints.$inferSelect
+
+function toAccountCard(a: AccountRow, mine: PointRow[], active: boolean) {
   const year = Number(todayStr().slice(0, 4))
+  const priority = priorityOf({
+    tier: a.tier,
+    score: a.score,
+    light: a.light,
+    stage: a.stage,
+    stockCheck: a.stockCheck,
+    stats: a.stats ?? null,
+    points: mine.map((p) => ({ kind: p.kind, confidence: p.confidence, usable: usable(p), isGeneric: p.isGeneric })),
+    activeEnrollment: active,
+    year,
+  })
+  return {
+    id: a.id,
+    name: a.name,
+    marketCode: a.marketCode,
+    tier: a.tier,
+    ratingRaw: a.ratingRaw,
+    tierLegacy: a.tierLegacy,
+    score: a.score,
+    light: a.light,
+    stage: a.stage,
+    ownerId: a.ownerId,
+    stockCheck: a.stockCheck,
+    productRoute: a.productRoute,
+    city: a.city,
+    entityType: a.entityType,
+    warning: a.warning,
+    stats: a.stats,
+    priority,
+    points: mine.map((p) => ({ id: p.id, kind: p.kind, confidence: p.confidence, usable: usable(p), isGeneric: p.isGeneric, deliveryStatus: p.deliveryStatus })),
+  }
+}
+
+export function accountCards(db: Db, origin: Origin) {
+  const acc = db.select().from(accounts).where(eq(accounts.dataOrigin, origin)).all()
+  const ids = new Set(acc.map((a) => a.id))
+  const points = db.select().from(contactPoints).all().filter((p) => ids.has(p.accountId))
+  const ens = db.select().from(enrollments).all().filter((e) => ids.has(e.accountId))
   return acc
     .map((a) => {
       const mine = points.filter((p) => p.accountId === a.id)
       const active = ens.some((e) => e.accountId === a.id && (e.status === "active" || e.status === "paused"))
-      const priority = priorityOf({
-        tier: a.tier,
-        score: a.score,
-        light: a.light,
-        stage: a.stage,
-        stockCheck: a.stockCheck,
-        stats: a.stats ?? null,
-        points: mine.map((p) => ({ kind: p.kind, confidence: p.confidence, usable: usable(p), isGeneric: p.isGeneric })),
-        activeEnrollment: active,
-        year,
-      })
-      return {
-        id: a.id,
-        name: a.name,
-        marketCode: a.marketCode,
-        tier: a.tier,
-        ratingRaw: a.ratingRaw,
-        tierLegacy: a.tierLegacy,
-        score: a.score,
-        light: a.light,
-        stage: a.stage,
-        ownerId: a.ownerId,
-        stockCheck: a.stockCheck,
-        productRoute: a.productRoute,
-        city: a.city,
-        entityType: a.entityType,
-        warning: a.warning,
-        stats: a.stats,
-        priority,
-        points: mine.map((p) => ({ id: p.id, kind: p.kind, confidence: p.confidence, usable: usable(p), isGeneric: p.isGeneric, deliveryStatus: p.deliveryStatus })),
-      }
+      return toAccountCard(a, mine, active)
     })
     .sort((a, b) => b.priority.score - a.priority.score)
 }
 
+const PRICE_LINE_LIMIT = 8
+
+/** Quote history only. One account's trades via tr_account, not a full-table scan. */
+export function accountPriceHistory(db: Db, id: string) {
+  const row = db.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, id)).get()
+  if (!row) return null
+  const trades = db
+    .select()
+    .from(tradeRecords)
+    .where(and(eq(tradeRecords.accountId, id), eq(tradeRecords.isDuplicate, false)))
+    .all()
+  const prices = chinaPrices(trades.map(asShipment))
+  return { chinaPrices: { ...prices, lines: prices.lines.slice(0, PRICE_LINE_LIMIT) } }
+}
+
 export function accountDetail(db: Db, id: string) {
-  const card = accountCards(db, "sample").find((a) => a.id === id) ?? accountCards(db, "real").find((a) => a.id === id)
   const row = db.select().from(accounts).where(eq(accounts.id, id)).get()
-  if (!row || !card) return null
+  if (!row) return null
   const points = db.select().from(contactPoints).where(eq(contactPoints.accountId, id)).all()
+  const active = db
+    .select()
+    .from(enrollments)
+    .where(eq(enrollments.accountId, id))
+    .all()
+    .some((e) => e.status === "active" || e.status === "paused")
+  const card = toAccountCard(row, points, active)
   const people = db.select().from(contacts).where(eq(contacts.accountId, id)).all()
   const timeline = db.select().from(interactions).where(eq(interactions.accountId, id)).all().sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
   const taskRows = db.select().from(tasks).where(eq(tasks.accountId, id)).all()
   const dealRows = db.select().from(deals).where(eq(deals.accountId, id)).all()
   const quoteRows = db.select().from(quotes).where(eq(quotes.accountId, id)).all()
   const orderRows = db.select().from(orders).where(eq(orders.accountId, id)).all()
-  const trades = db.select().from(tradeRecords).where(eq(tradeRecords.accountId, id)).all().filter((t) => !t.isDuplicate)
+  const trades = db
+    .select()
+    .from(tradeRecords)
+    .where(and(eq(tradeRecords.accountId, id), eq(tradeRecords.isDuplicate, false)))
+    .all()
   const byYear = new Map<string, number>()
   for (const t of trades) {
     if (!t.isTarget || !t.date) continue
@@ -353,6 +388,5 @@ export function meta(db: Db, origin: Origin) {
     owners: db.select().from(owners).all(),
     settings: Object.fromEntries(db.select().from(settings).all().map((s) => [s.key, s.value])),
     views: db.select().from(savedViews).all(),
-    dashboard: dashboard(db, origin),
   }
 }

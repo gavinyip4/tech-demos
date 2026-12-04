@@ -37,7 +37,7 @@ import { importPeru } from "./importers/peru"
 import { importShortlist } from "./importers/shortlist"
 import { applyVerifiedContacts } from "./importers/verified-contacts"
 import { LOCAL_PACK_DIR, localPackAvailable, maxUploadBytes, unpackZips } from "./importers/upload"
-import { accountCards, accountDetail, dashboard, marketOverview, meta, orderWithIssues, qualityReport, todayQueue, type Origin } from "./queries"
+import { accountCards, accountDetail, accountPriceHistory, dashboard, marketOverview, meta, orderWithIssues, qualityReport, todayQueue, type Origin } from "./queries"
 
 const quoteInput = z.object({
   thicknessMm: z.number().nullable(),
@@ -181,6 +181,11 @@ export function createApp(db: Db) {
     if (action) rows = rows.filter((r) => r.priority.nextAction === action)
     if (q) rows = rows.filter((r) => `${r.name} ${r.city ?? ""} ${r.productRoute}`.toLowerCase().includes(q))
     return c.json(rows)
+  })
+  app.get("/api/accounts/:id/prices", (c) => {
+    const row = accountPriceHistory(db, c.req.param("id"))
+    if (!row) return c.json({ error: "找不到客户" }, 404)
+    return c.json(row)
   })
   app.get("/api/accounts/:id", (c) => {
     const row = accountDetail(db, c.req.param("id"))

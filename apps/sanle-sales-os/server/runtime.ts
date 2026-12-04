@@ -4,6 +4,7 @@ import { join, resolve } from "node:path"
 import { isNotADatabase, isUnwritableDbError, openDb, sqlitePath } from "./db/client"
 import { safeReason } from "./db/safe-log"
 import { restoreSqliteSnapshot, saveSqliteSnapshot, type SnapshotRestore } from "./db/snapshot"
+import { postgresUrl } from "./db/sql"
 import { createApp } from "./routes"
 import { ensureSeed } from "./seed"
 import { applyVerifiedContacts } from "./importers/verified-contacts"
@@ -37,7 +38,6 @@ async function bootAt(path: string): Promise<Boot> {
       console.error("snapshot protected: not overwriting stored database")
       return { opened, durable: false }
     }
-    await saveSqliteSnapshot(path, opened.sqlite)
     return { opened, durable: true }
   } catch (err) {
     if (!isNotADatabase(err)) throw err
@@ -49,7 +49,6 @@ async function bootAt(path: string): Promise<Boot> {
       console.error("snapshot protected: restored file was not a database")
       return { opened, durable: false }
     }
-    await saveSqliteSnapshot(path, opened.sqlite)
     return { opened, durable: true }
   }
 }
@@ -94,6 +93,9 @@ export async function createFetch(): Promise<FetchHandler> {
       )
       return run
     }
+
+    // Restore already finished. Uploading the snapshot must not hold quote reads.
+    if (postgresUrl()) void persist()
 
     return async (request: Request, server?: BunServer) => {
       if (

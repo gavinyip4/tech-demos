@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState, type ChangeEvent } from "react"
 import { useSearchParams } from "react-router"
 import { Button } from "@/components/ui/button"
 import { Field, inputCls } from "@/components/bits"
-import { api, money } from "@/lib/api"
+import { ApiError, api, money } from "@/lib/api"
+import { historyNote } from "@/lib/quote-history"
 import { useOrigin } from "@/origin"
 
 type Inputs = {
@@ -71,8 +72,16 @@ type History = { chinaPrices: { lines: PriceLine[]; note: string; withPrice: num
 export function QuotePage() {
   const { origin } = useOrigin()
   const [params] = useSearchParams()
-  const accounts = useQuery({ queryKey: ["accounts", origin, "quote"], queryFn: () => api<Account[]>(`/api/accounts?origin=${origin}`) })
-  const meta = useQuery({ queryKey: ["meta", origin], queryFn: () => api<{ settings: { marginFloorPct?: number } }>(`/api/meta?origin=${origin}`) })
+  const accounts = useQuery({
+    queryKey: ["accounts", origin, "quote"],
+    retry: 0,
+    queryFn: ({ signal }) => api<Account[]>(`/api/accounts?origin=${origin}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) }),
+  })
+  const meta = useQuery({
+    queryKey: ["meta", origin],
+    retry: 0,
+    queryFn: ({ signal }) => api<{ settings: { marginFloorPct?: number } }>(`/api/meta?origin=${origin}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) }),
+  })
   const floor = Number(meta.data?.settings.marginFloorPct ?? 10)
   const [accountId, setAccountId] = useState(params.get("account") ?? "")
   const [inputs, setInputs] = useState<Inputs>(empty(floor))
@@ -82,7 +91,15 @@ export function QuotePage() {
   const history = useQuery({
     queryKey: ["account", account?.id, "prices"],
     enabled: !!account?.id,
-    queryFn: () => api<History>(`/api/accounts/${account!.id}`),
+    retry: 0,
+    queryFn: async ({ signal }) => {
+      try {
+        return await api<History>(`/api/accounts/${account!.id}/prices`, { signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) })
+      } catch (err) {
+        if (err instanceof ApiError && err.message === "读取超时，请稍后重试") throw new ApiError("读取导入记录超时，请稍后重试")
+        throw err
+      }
+    },
   })
   const marketCode = account?.marketCode ?? "DEMO"
 
@@ -124,7 +141,10 @@ export function QuotePage() {
       </div>
       <section className="rounded-xl border bg-card p-4">
         <h2 className="text-sm font-medium">历史采购价与尺寸</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{history.data?.chinaPrices.note ?? "正在读导入记录…"}</p>
+        <p className={`mt-1 text-sm ${history.isError || accounts.isError ? "text-rose-700" : "text-muted-foreground"}`}>{historyNote(accounts, history, !!account)}</p>
+        {(history.isError || accounts.isError) && (
+          <Button variant="outline" className="mt-2" onClick={() => (history.isError ? history.refetch() : accounts.refetch())}>再读一次</Button>
+        )}
         <div className="mt-3 grid gap-3 lg:grid-cols-2">
           {history.data?.chinaPrices.lines.slice(0, 6).map((line, index) => (
             <article key={`${line.date}-${index}`} className="rounded-lg border p-3">
