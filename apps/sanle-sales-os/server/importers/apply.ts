@@ -12,6 +12,7 @@ import {
   type Confidence,
   type ContactKind,
 } from "../db/schema"
+import { findExistingAccount, preferImportKey } from "./dedupe"
 import { normName } from "./names"
 import type { Bundle } from "./types"
 
@@ -65,12 +66,12 @@ export function applyBundle(db: Db, bundle: Bundle, meta: { adapter: string; sou
       .run()
 
     for (const a of bundle.accounts) {
-      const existing = tx
-        .select()
-        .from(accounts)
-        .where(eq(accounts.importKey, a.importKey))
-        .all()
-        .find((row) => row.marketCode === bundle.market.code)
+      const existing = findExistingAccount(tx as unknown as Db, {
+        marketCode: bundle.market.code,
+        importKey: a.importKey,
+        name: a.name,
+        legalId: a.legalId,
+      })
       if (!existing) {
         const row = tx
           .insert(accounts)
@@ -104,10 +105,19 @@ export function applyBundle(db: Db, bundle: Bundle, meta: { adapter: string; sou
           .get()
         accountIds.set(a.importKey, row.id)
       } else {
+        const nextKey = preferImportKey(a.importKey, existing.importKey) ? a.importKey : existing.importKey
+        const keyClash = tx
+          .select()
+          .from(accounts)
+          .where(eq(accounts.importKey, nextKey))
+          .all()
+          .find((row) => row.marketCode === bundle.market.code && row.id !== existing.id)
         tx.update(accounts)
           .set({
             name: a.name,
+            nameNorm: normName(a.name) || existing.nameNorm,
             legalId: a.legalId ?? existing.legalId,
+            legalIdType: a.legalIdType ?? existing.legalIdType,
             entityType: a.entityType,
             productRoute: a.productRoute,
             website: a.website ?? existing.website,
@@ -122,8 +132,9 @@ export function applyBundle(db: Db, bundle: Bundle, meta: { adapter: string; sou
             summary: a.summary,
             entryPoint: a.entryPoint,
             warning: a.warning,
-            tags: a.tags,
-            stats: a.stats ?? null,
+            tags: [...new Set([...(existing.tags ?? []), ...a.tags])],
+            stats: a.stats ?? existing.stats,
+            importKey: keyClash ? existing.importKey : nextKey,
             importRunId: run.id,
             updatedAt: new Date().toISOString(),
           })

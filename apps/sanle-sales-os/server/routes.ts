@@ -30,6 +30,7 @@ import { lookupLoading } from "./domain/quote"
 import { refreshResearch } from "./research-store"
 import { addManualOpportunity, connectorStatus, ingestInbound, listInbox, patchOpportunity } from "./inbound"
 import { accounts, deals, markets, orders, quotes, savedViews, settings, type OpportunityStage } from "./db/schema"
+import { dedupeAccounts, listDuplicateGroups } from "./importers/dedupe"
 import { importGlobalCrm, isGlobalCrmWorkbook } from "./importers/global-crm"
 import { importPeru } from "./importers/peru"
 import { importShortlist } from "./importers/shortlist"
@@ -341,11 +342,33 @@ export function createApp(db: Db) {
     db.delete(savedViews).where(eq(savedViews.id, c.req.param("id"))).run()
     return c.json({ ok: true })
   })
-  app.get("/api/import/status", (c) => c.json({
-    realAccounts: db.select().from(accounts).all().filter((row) => row.dataOrigin === "real").length,
-    sampleAccounts: db.select().from(accounts).all().filter((row) => row.dataOrigin === "sample").length,
-    localPack: localPackAvailable(),
-  }))
+  app.get("/api/import/status", (c) => {
+    const dupes = listDuplicateGroups(db, "real")
+    return c.json({
+      realAccounts: db.select().from(accounts).all().filter((row) => row.dataOrigin === "real").length,
+      sampleAccounts: db.select().from(accounts).all().filter((row) => row.dataOrigin === "sample").length,
+      localPack: localPackAvailable(),
+      duplicateGroups: dupes.length,
+      duplicateExtras: dupes.reduce((sum, g) => sum + (g.count - 1), 0),
+    })
+  })
+  app.get("/api/import/dedupe", (c) => {
+    const dry = dedupeAccounts(db, { dryRun: true, origin: "real" })
+    return c.json({
+      ...dry,
+      items: listDuplicateGroups(db, "real").map((g) => ({
+        marketCode: g.marketCode,
+        name: g.name,
+        count: g.count,
+        keys: g.keys,
+      })),
+    })
+  })
+  app.post("/api/import/dedupe", async (c) => {
+    const input = await body(c, z.object({ confirm: z.literal(true) }))
+    if (!input.confirm) throw new HttpError("需要确认后才能去重", 400)
+    return c.json(dedupeAccounts(db, { dryRun: false, origin: "real" }))
+  })
   app.post("/api/import/shortlist", async (c) => {
     const dir = await writeUpload(c)
     try {
