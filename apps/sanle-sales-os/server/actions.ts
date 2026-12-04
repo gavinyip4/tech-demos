@@ -53,8 +53,13 @@ export function ensureBase(db: Db) {
     marginFloorPct: 10,
     replySlaDays: 1,
     signature: defaultSignature(),
+    externalSendEnabled: false,
   }
   for (const [key, value] of Object.entries(defaults)) {
+    if (key === "externalSendEnabled") {
+      db.insert(settings).values({ key, value: false }).onConflictDoUpdate({ target: settings.key, set: { value: false } }).run()
+      continue
+    }
     db.insert(settings).values({ key, value }).onConflictDoNothing().run()
   }
   if (!db.select().from(cadences).where(eq(cadences.isDefault, true)).get()) {

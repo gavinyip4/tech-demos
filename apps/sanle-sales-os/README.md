@@ -11,7 +11,8 @@ bun run dev
 
 ```bash
 bun run import -- peru <上传目录>
+bun run import -- shortlist <审核通过精简名单.xlsx>
 bun run import -- bundle <含 market.json 的目录>
 ```
 
-真实数据写在 `data/`，这个目录不进 git。
+真实数据写在 `data/`，这个目录不进 git。发布后的私有应用把这份库快照进自己的 Postgres，重启还在。演示数据和已导入数据可以切换。系统不会外发。

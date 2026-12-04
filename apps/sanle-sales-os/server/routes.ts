@@ -1,5 +1,9 @@
 import { timingSafeEqual } from "node:crypto"
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { eq } from "drizzle-orm"
+import { getIdentity } from "../cursor/identity"
 import { Hono } from "hono"
 import { z } from "zod"
 import {
@@ -25,6 +29,8 @@ import { lookupLoading } from "./domain/quote"
 import { refreshResearch } from "./research-store"
 import { addManualOpportunity, connectorStatus, ingestInbound, listInbox, patchOpportunity } from "./inbound"
 import { deals, markets, orders, quotes, savedViews, settings, type OpportunityStage } from "./db/schema"
+import { importPeru } from "./importers/peru"
+import { importShortlist } from "./importers/shortlist"
 import { accountCards, accountDetail, dashboard, marketOverview, meta, orderWithIssues, qualityReport, todayQueue, type Origin } from "./queries"
 
 const quoteInput = z.object({
@@ -82,6 +88,30 @@ const orderInput = z.object({
   quoteValidUntil: z.string().nullable(),
 })
 
+async function writeUpload(c: { req: { parseBody: (options?: { all?: boolean }) => Promise<Record<string, unknown>> } }): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), "sanle-upload-"))
+  const payload = await c.req.parseBody({ all: true })
+  let count = 0
+  for (const value of Object.values(payload)) {
+    const items = Array.isArray(value) ? value : [value]
+    for (const item of items) {
+      if (!(item instanceof File)) continue
+      if (item.size > 20_000_000) throw new HttpError("单个文件超过 20MB", 400)
+      const name = item.name.split(/[/\\]/).pop()?.replace(/^\.+/, "") ?? ""
+      if (!name || name.includes("..")) throw new HttpError("文件名不正确", 400)
+      writeFileSync(join(dir, name), Buffer.from(await item.arrayBuffer()))
+      count += 1
+    }
+  }
+  if (count === 0) throw new HttpError("没有文件", 400)
+  return dir
+}
+
+function findUploaded(dir: string, part: string): string | null {
+  const hit = readdirSync(dir).find((name) => name.includes(part))
+  return hit ? join(dir, hit) : null
+}
+
 function sameToken(given: string, expected: string): boolean {
   const a = Buffer.from(given)
   const b = Buffer.from(expected)
@@ -107,6 +137,13 @@ export function createApp(db: Db) {
     return c.json({ error: "服务器错误" }, 500)
   })
 
+  app.use("/api/*", async (c, next) => {
+    if (c.req.path === "/api/health" || c.req.path === "/api/inbound/whatsapp") return next()
+    const identity = await getIdentity(c.req.raw)
+    if (!identity.verified) return c.json({ error: "需要登录后才能查看客户资料" }, 401)
+    if (identity.stage === "preview") return c.json({ error: "预览环境不打开正式客户库" }, 403)
+    return next()
+  })
   app.get("/api/health", (c) => c.json({ ok: true }))
   app.get("/api/meta", (c) => c.json(meta(db, originOf(c.req.query("origin")))))
   app.get("/api/today", (c) => c.json(todayQueue(db, originOf(c.req.query("origin")))))
@@ -296,6 +333,25 @@ export function createApp(db: Db) {
   app.delete("/api/views/:id", (c) => {
     db.delete(savedViews).where(eq(savedViews.id, c.req.param("id"))).run()
     return c.json({ ok: true })
+  })
+  app.post("/api/import/shortlist", async (c) => {
+    const dir = await writeUpload(c)
+    try {
+      const file = findUploaded(dir, "开发信") ?? findUploaded(dir, ".xlsx")
+      if (!file) throw new HttpError("没有找到名单 xlsx", 400)
+      return c.json(importShortlist(db, file))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  app.post("/api/import/peru", async (c) => {
+    const dir = await writeUpload(c)
+    try {
+      const result = await importPeru(db, dir)
+      return c.json({ accounts: result.accounts, points: result.points, trades: result.trades, issues: result.issues })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
   app.patch("/api/settings", async (c) => {
     const input = await body(c, z.object({ key: z.enum(["marginFloorPct", "replySlaDays", "signature"]), value: z.union([z.string(), z.number()]) }))

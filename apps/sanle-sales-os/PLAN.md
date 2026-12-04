@@ -44,7 +44,7 @@
 | 运行时/包管理 | Bun；每个 app 自带 `bunfig.toml`（`minimumReleaseAge = 259200`，安装前创建） | 仓库规则 |
 | 前端 | React 19 + Vite + Tailwind v4 + shadcn/ui + Recharts(shadcn chart) + react-router | 成熟、可视化组件现成 |
 | 后端 | Bun + Hono（`bun --watch`），Vite 代理 `/api` | 一条命令起双进程；类型化 RPC，无框架黑盒 |
-| 存储 | `bun:sqlite` + Drizzle ORM（迁移文件入库，启动自动迁移） | 本地优先、类型安全、零外部服务 |
+| 存储 | 本机 `bun:sqlite`（`data/` 不入库）。发布时 `cursor-app.json` 申请 Postgres，构建跑 `migrations/001_app_snapshot.sql`，运行时把 SQLite 文件快照进去 | 发布环境磁盘不保留本地文件；快照让已导入的客户在重启后还在。关系表仍在 SQLite，Postgres 只存这一份快照 |
 | 校验 | zod | 接口入参与导入 schema |
 | xlsx 读取 | exceljs | 稳定、纯 JS |
 | 地图 | d3-geo + topojson-client + world-atlas | 不依赖地图服务，可离线 |
@@ -153,6 +153,8 @@ v5 评分（满分 100：产品匹配 30 + 样本规模 25 + 近期 15 + 持续 
 以后若接线上，代码会读这些环境变量，值不入库：`MAIL_IMAP_HOST`、`MAIL_IMAP_USER`、`MAIL_IMAP_PASSWORD`、`WHATSAPP_ACCESS_TOKEN`、`WHATSAPP_WEBHOOK_VERIFY_TOKEN`。Gmail 的 OAuth 名字还没读，先不绑。
 
 手机上今日工作先出草稿，客户列表和询盘改成单列，导航可以横滑。仍不好用的地方：商机看板要横滑、地图和报价试算的宽表、数据导入页、图表横轴上的长名字。
+
+加纳和肯尼亚的审核通过精简名单用 `bun run import -- shortlist`。公共邮箱标成较可能的公司入口，不标已核实的个人买家。替补联系人先标成不要联系。审批保持人工，`externalSendEnabled` 固定为关。登录后的 `POST /api/import/peru` 和 `POST /api/import/shortlist` 只回数量，不回邮箱。预览环境不打开正式客户库。
 
 ## 7. 再评估点
 
