@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import pg from "pg"
+import * as XLSX from "xlsx"
 import { eq } from "drizzle-orm"
 import { addContactPoint } from "../server/actions"
 import { openDb } from "../server/db/client"
@@ -230,6 +231,13 @@ test.skipIf(persistUrl === "")("seed on disk does not replace imported accounts,
     await corrupt.end()
     rmSync(dbPath, { force: true })
     const wipedBoot = await createFetch()
+    const served = (await (await wipedBoot(new Request("http://local/api/import/status"))).json()) as { realAccounts: number }
+    expect(served.realAccounts).toBe(3)
+    const beforePost = new pg.Client({ connectionString: persistUrl })
+    await beforePost.connect()
+    const metaProtected = await beforePost.query<{ sha256: string }>("select sha256 from app_snapshot_meta where id = 1")
+    await beforePost.end()
+    expect(metaProtected.rows[0].sha256).toBe("deadbeef")
     const post = await wipedBoot(new Request("http://local/api/views", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -243,8 +251,8 @@ test.skipIf(persistUrl === "")("seed on disk does not replace imported accounts,
     const metaAfter = await after.query<{ nbytes: string; sha256: string }>("select nbytes::text, sha256 from app_snapshot_meta where id = 1")
     const parts = await after.query<{ seq: number; hex: string }>("select seq, encode(bytes, 'hex') as hex from app_snapshot_part where id = 1 order by seq")
     await after.end()
-    expect(metaAfter.rows[0].sha256).toBe("deadbeef")
-    expect(Number(metaAfter.rows[0].nbytes)).toBe(importedBytes)
+    expect(metaAfter.rows[0].sha256).not.toBe("deadbeef")
+    expect(Number(metaAfter.rows[0].nbytes)).toBeGreaterThan(seedBytes)
     const joined = Buffer.concat(parts.rows.map((row) => Buffer.from(row.hex, "hex")))
     const checkPath = join(dir, "kept.db")
     writeFileSync(checkPath, joined)
@@ -254,6 +262,104 @@ test.skipIf(persistUrl === "")("seed on disk does not replace imported accounts,
     check.close()
     expect(kept.map((row) => row.name)).toEqual(["GH:Accra Board Ltd", "KE:Nairobi Panels Ltd", "PE:Proof Cement SAC"])
     expect(email?.value).toBe("buyer@proof.example")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(prev)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+}, 90_000)
+
+test.skipIf(persistUrl === "")("an import still sticks when the stored snapshot cannot be opened", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sanle-import-stick-"))
+  const dbPath = join(dir, "app.db")
+  const prev = {
+    DATABASE_URL: process.env.DATABASE_URL,
+    DATABASE_URL_UNPOOLED: process.env.DATABASE_URL_UNPOOLED,
+    DB_PATH: process.env.DB_PATH,
+    VERCEL: process.env.VERCEL,
+    CURSOR_APP_ID: process.env.CURSOR_APP_ID,
+  }
+  delete process.env.DATABASE_URL_UNPOOLED
+  delete process.env.VERCEL
+  delete process.env.CURSOR_APP_ID
+  process.env.DATABASE_URL = persistUrl
+  process.env.DB_PATH = dbPath
+  try {
+    const client = new pg.Client({ connectionString: persistUrl })
+    await client.connect()
+    await client.query("drop table if exists app_snapshot_part, app_snapshot_meta, app_snapshot")
+    await client.end()
+
+    const opened = openDb(dbPath)
+    ensureSeed(opened.db)
+    opened.db.insert(accounts).values({
+      marketCode: "PE",
+      name: "Unreadable Peru SAC",
+      nameNorm: "unreadable peru sac",
+      importKey: "proof:unreadable",
+      dataOrigin: "real",
+    }).run()
+    opened.db.insert(settings).values({ key: "pad", value: "y".repeat(600_000) }).run()
+    expect(await saveSqliteSnapshot(dbPath, opened.sqlite)).toBe(true)
+    opened.sqlite.close()
+
+    const corrupt = new pg.Client({ connectionString: persistUrl })
+    await corrupt.connect()
+    await corrupt.query("update app_snapshot_part set bytes = decode('787878', 'hex') where id = 1 and seq = 0")
+    await corrupt.query("update app_snapshot_meta set sha256 = 'deadbeef' where id = 1")
+    const before = await corrupt.query<{ sha256: string; nbytes: string }>("select sha256, nbytes::text from app_snapshot_meta where id = 1")
+    await corrupt.end()
+    expect(before.rows[0].sha256).toBe("deadbeef")
+
+    rmSync(dbPath, { force: true })
+    const handler = await createFetch()
+    const empty = (await (await handler(new Request("http://local/api/import/status"))).json()) as { realAccounts: number }
+    expect(empty.realAccounts).toBe(0)
+    const view = await handler(new Request("http://local/api/views", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "must-not-replace", page: "accounts", filters: {} }),
+    }))
+    expect(view.status).toBe(200)
+    const held = new pg.Client({ connectionString: persistUrl })
+    await held.connect()
+    const heldMeta = await held.query<{ sha256: string }>("select sha256 from app_snapshot_meta where id = 1")
+    await held.end()
+    expect(heldMeta.rows[0].sha256).toBe("deadbeef")
+
+    const sheet = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(sheet, XLSX.utils.json_to_sheet([{
+      客户ID: "GH-202",
+      市场代码: "GH",
+      "国家/地区": "加纳",
+      公司名称: "HTTP GLOBAL GH",
+      "客户类型/主体": "建材",
+      客户等级: "C级",
+      综合评分: "40",
+      背调灯号: "yellow",
+      跟进阶段: "待开发",
+      邮箱: "http@example.gh",
+    }]), "客户总表")
+    const file = join(dir, "三乐_全球客户_测试.xlsx")
+    XLSX.writeFile(sheet, file)
+    const body = new FormData()
+    body.set("file", new File([Bun.file(file)], "三乐_全球客户_测试.xlsx"))
+    const uploaded = await handler(new Request("http://local/api/import/global", { method: "POST", body }))
+    expect(uploaded.status).toBe(200)
+    const sameProcess = (await (await handler(new Request("http://local/api/import/status"))).json()) as { realAccounts: number }
+    expect(sameProcess.realAccounts).toBeGreaterThan(0)
+
+    rmSync(dbPath, { force: true })
+    const again = await createFetch()
+    const listed = (await (await again(new Request("http://local/api/accounts?origin=real"))).json()) as { name: string }[]
+    expect(listed.map((row) => row.name)).toContain("HTTP GLOBAL GH")
+    const after = new pg.Client({ connectionString: persistUrl })
+    await after.connect()
+    const meta = await after.query<{ sha256: string }>("select sha256 from app_snapshot_meta where id = 1")
+    await after.end()
+    expect(meta.rows[0].sha256).not.toBe("deadbeef")
   } finally {
     rmSync(dir, { recursive: true, force: true })
     for (const [key, value] of Object.entries(prev)) {
