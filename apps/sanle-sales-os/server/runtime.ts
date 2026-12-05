@@ -4,7 +4,6 @@ import { join, resolve } from "node:path"
 import { isNotADatabase, isUnwritableDbError, openDb, sqlitePath } from "./db/client"
 import { safeReason } from "./db/safe-log"
 import { restoreSqliteSnapshot, saveSqliteSnapshot, type SnapshotRestore } from "./db/snapshot"
-import { postgresUrl } from "./db/sql"
 import { createApp } from "./routes"
 import { ensureSeed } from "./seed"
 import { applyVerifiedContacts } from "./importers/verified-contacts"
@@ -28,7 +27,7 @@ function discardSqliteFiles(path: string) {
 
 type Boot = { opened: ReturnType<typeof openDb>; durable: boolean }
 
-/** Open SQLite, apply Drizzle, seed, then snapshot. Never replace a stored snapshot we could not read. */
+/** Open SQLite, apply Drizzle, then seed. Do not upload a snapshot from boot: that write runs after the demo seed and can replace imported customers. */
 async function bootAt(path: string): Promise<Boot> {
   const restored: SnapshotRestore = await restoreSqliteSnapshot(path)
   try {
@@ -93,9 +92,6 @@ export async function createFetch(): Promise<FetchHandler> {
       )
       return run
     }
-
-    // Restore already finished. Uploading the snapshot must not hold quote reads.
-    if (postgresUrl()) void persist()
 
     return async (request: Request, server?: BunServer) => {
       if (

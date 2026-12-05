@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { describe, expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import pg from "pg"
@@ -7,6 +8,7 @@ import { eq } from "drizzle-orm"
 import { addContactPoint } from "../server/actions"
 import { openDb } from "../server/db/client"
 import { accounts, contactPoints, settings } from "../server/db/schema"
+import { saveSqliteSnapshot } from "../server/db/snapshot"
 import { createFetch } from "../server/runtime"
 import { ensureSeed } from "../server/seed"
 
@@ -46,11 +48,29 @@ test("ensureSeed does not wipe real accounts or manual contacts", () => {
     expect(kept?.evidence).toBe("手工添加")
     expect(version?.value).toBe("8")
     expect(db.select().from(accounts).all().filter((row) => row.dataOrigin === "sample").length).toBeGreaterThan(0)
+
+    db.insert(accounts)
+      .values({
+        marketCode: "GH",
+        name: "Accra Boards",
+        nameNorm: "accra boards",
+        importKey: "upload:accra",
+        dataOrigin: "sample",
+      })
+      .run()
+    db.insert(settings)
+      .values({ key: "demoBriefVersion", value: "" })
+      .onConflictDoUpdate({ target: settings.key, set: { value: "" } })
+      .run()
+    ensureSeed(db)
+    expect(db.select().from(accounts).all().some((row) => row.importKey === "upload:accra")).toBe(true)
+    expect(db.select().from(accounts).all().some((row) => row.importKey === "proof:cement")).toBe(true)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
+describe.serial("postgres snapshot republish", () => {
 test.skipIf(persistUrl === "")("a contact survives an immediate sqlite restart and a bad snapshot is not overwritten", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sanle-persist-"))
   const dbPath = join(dir, "app.db")
@@ -125,3 +145,121 @@ test.skipIf(persistUrl === "")("a contact survives an immediate sqlite restart a
     }
   }
 }, 90_000)
+
+test.skipIf(persistUrl === "")("seed on disk does not replace imported accounts, and a bad chunk checksum cannot save the demo over them", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sanle-wipe-"))
+  const dbPath = join(dir, "app.db")
+  const prev = {
+    DATABASE_URL: process.env.DATABASE_URL,
+    DATABASE_URL_UNPOOLED: process.env.DATABASE_URL_UNPOOLED,
+    DB_PATH: process.env.DB_PATH,
+    VERCEL: process.env.VERCEL,
+    CURSOR_APP_ID: process.env.CURSOR_APP_ID,
+  }
+  delete process.env.DATABASE_URL_UNPOOLED
+  delete process.env.VERCEL
+  delete process.env.CURSOR_APP_ID
+  process.env.DATABASE_URL = persistUrl
+  process.env.DB_PATH = dbPath
+  const client = new pg.Client({ connectionString: persistUrl })
+  try {
+    await client.connect()
+    await client.query("drop table if exists app_snapshot_part, app_snapshot_meta, app_snapshot")
+    await client.end()
+
+    const opened = openDb(dbPath)
+    ensureSeed(opened.db)
+    expect(await saveSqliteSnapshot(dbPath, opened.sqlite)).toBe(true)
+    for (const [marketCode, name] of [
+      ["PE", "Proof Cement SAC"],
+      ["GH", "Accra Board Ltd"],
+      ["KE", "Nairobi Panels Ltd"],
+    ] as const) {
+      opened.db.insert(accounts).values({
+        marketCode,
+        name,
+        nameNorm: name.toLowerCase(),
+        importKey: `proof:${marketCode}`,
+        dataOrigin: "real",
+      }).run()
+    }
+    const peru = opened.db.select().from(accounts).all().find((row) => row.importKey === "proof:PE")
+    if (!peru) throw new Error("missing peru account")
+    addContactPoint(opened.db, peru.id, { kind: "email", value: "buyer@proof.example", confidence: "verified", note: "手工" })
+    opened.db.insert(settings).values({ key: "pad", value: "x".repeat(600_000) }).run()
+    expect(await saveSqliteSnapshot(dbPath, opened.sqlite)).toBe(true)
+    opened.sqlite.close()
+
+    const before = new pg.Client({ connectionString: persistUrl })
+    await before.connect()
+    const metaBefore = await before.query<{ nbytes: string; sha256: string; parts: number }>("select parts, nbytes::text, sha256 from app_snapshot_meta where id = 1")
+    const legacyBefore = await before.query<{ n: string }>("select octet_length(bytes)::text as n from app_snapshot where id = 1")
+    await before.end()
+    const importedBytes = Number(metaBefore.rows[0].nbytes)
+    const seedBytes = Number(legacyBefore.rows[0].n)
+    expect(importedBytes).toBeGreaterThan(seedBytes)
+    expect(seedBytes).toBeGreaterThan(0)
+
+    rmSync(dbPath, { force: true })
+    const seedFile = openDb(dbPath)
+    ensureSeed(seedFile.db)
+    expect(seedFile.db.select().from(accounts).all().some((row) => row.dataOrigin === "real")).toBe(false)
+    seedFile.sqlite.close()
+
+    const handler = await createFetch()
+    const status = await handler(new Request("http://local/api/import/status"))
+    expect(status.status).toBe(200)
+    const counts = (await status.json()) as { realAccounts: number }
+    expect(counts.realAccounts).toBe(3)
+    const listed = await handler(new Request("http://local/api/accounts?origin=real"))
+    const names = ((await listed.json()) as { name: string; marketCode: string }[]).map((row) => `${row.marketCode}:${row.name}`).sort()
+    expect(names).toEqual(["GH:Accra Board Ltd", "KE:Nairobi Panels Ltd", "PE:Proof Cement SAC"])
+    const peruId = ((await (await handler(new Request("http://local/api/accounts?origin=real"))).json()) as { id: string; marketCode: string }[]).find((row) => row.marketCode === "PE")?.id
+    const detail = await handler(new Request(`http://local/api/accounts/${peruId}`))
+    const detailBody = (await detail.json()) as { contactPoints: { value: string }[] }
+    expect(detailBody.contactPoints.some((point) => point.value === "buyer@proof.example")).toBe(true)
+
+    rmSync(dbPath, { force: true })
+    const again = await createFetch()
+    const againStatus = (await (await again(new Request("http://local/api/import/status"))).json()) as { realAccounts: number }
+    expect(againStatus.realAccounts).toBe(3)
+
+    const corrupt = new pg.Client({ connectionString: persistUrl })
+    await corrupt.connect()
+    await corrupt.query("update app_snapshot_meta set sha256 = 'deadbeef' where id = 1")
+    await corrupt.end()
+    rmSync(dbPath, { force: true })
+    const wipedBoot = await createFetch()
+    const post = await wipedBoot(new Request("http://local/api/views", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "boot-should-not-save", page: "accounts", filters: { tier: "A" } }),
+    }))
+    expect(post.status).toBe(200)
+    await Bun.sleep(300)
+
+    const after = new pg.Client({ connectionString: persistUrl })
+    await after.connect()
+    const metaAfter = await after.query<{ nbytes: string; sha256: string }>("select nbytes::text, sha256 from app_snapshot_meta where id = 1")
+    const parts = await after.query<{ seq: number; hex: string }>("select seq, encode(bytes, 'hex') as hex from app_snapshot_part where id = 1 order by seq")
+    await after.end()
+    expect(metaAfter.rows[0].sha256).toBe("deadbeef")
+    expect(Number(metaAfter.rows[0].nbytes)).toBe(importedBytes)
+    const joined = Buffer.concat(parts.rows.map((row) => Buffer.from(row.hex, "hex")))
+    const checkPath = join(dir, "kept.db")
+    writeFileSync(checkPath, joined)
+    const check = new Database(checkPath, { readonly: true })
+    const kept = check.query("select market_code || ':' || name as name from accounts where data_origin = 'real' order by market_code").all() as { name: string }[]
+    const email = check.query("select value from contact_points where value = 'buyer@proof.example'").get() as { value: string } | null
+    check.close()
+    expect(kept.map((row) => row.name)).toEqual(["GH:Accra Board Ltd", "KE:Nairobi Panels Ltd", "PE:Proof Cement SAC"])
+    expect(email?.value).toBe("buyer@proof.example")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(prev)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+}, 90_000)
+})
