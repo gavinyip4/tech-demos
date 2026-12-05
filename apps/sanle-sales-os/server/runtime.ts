@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { isNotADatabase, isUnwritableDbError, openDb, sqlitePath } from "./db/client"
 import { safeReason } from "./db/safe-log"
-import { restoreSqliteSnapshot, saveSqliteSnapshot, type SnapshotRestore } from "./db/snapshot"
+import { restoreSqliteSnapshot, saveSqliteSnapshot, snapshotWritesEnabled, type SnapshotRestore } from "./db/snapshot"
 import { createApp } from "./routes"
 import { ensureSeed } from "./seed"
 import { applyVerifiedContacts } from "./importers/verified-contacts"
@@ -75,16 +75,18 @@ export async function createFetch(): Promise<FetchHandler> {
       booted = await bootAt(fallback)
     }
     const opened = booted.opened
-    const durable = booted.durable
     const app = createApp(opened.db)
     const path = opened.path
 
     let chain: Promise<void> = Promise.resolve()
-    function persist(): Promise<void> {
-      if (!durable) return Promise.resolve()
+    function persist(): Promise<boolean> {
+      // 没有 Postgres 时本地文件就是库，不需要快照。还原被保护时也不能在这里直接返回：
+      // 否则这次导入只活在进程内存里，接口仍是 200，重启又回到旧快照。
+      if (!snapshotWritesEnabled()) return Promise.resolve(true)
       const run = chain.then(async () => {
         const ok = await saveSqliteSnapshot(path, opened.sqlite)
         if (!ok) console.error("snapshot save did not stick")
+        return ok
       })
       chain = run.then(
         () => undefined,
@@ -94,11 +96,8 @@ export async function createFetch(): Promise<FetchHandler> {
     }
 
     return async (request: Request, server?: BunServer) => {
-      if (
-        server?.timeout &&
-        request.method === "POST" &&
-        new URL(request.url).pathname.startsWith("/api/import/")
-      ) {
+      const pathname = new URL(request.url).pathname
+      if (server?.timeout && request.method === "POST" && pathname.startsWith("/api/import/")) {
         try {
           server.timeout(request, 255)
         } catch (err) {
@@ -106,7 +105,12 @@ export async function createFetch(): Promise<FetchHandler> {
         }
       }
       const response = await app.fetch(request)
-      if (request.method !== "GET" && request.method !== "HEAD" && response.ok) await persist()
+      if (request.method !== "GET" && request.method !== "HEAD" && response.ok) {
+        const saved = await persist()
+        if (!saved && pathname.startsWith("/api/import/")) {
+          return jsonError("导入没有写入持久库，刷新后会消失。请再传一次。", 503)
+        }
+      }
       return response
     }
   } catch (err) {

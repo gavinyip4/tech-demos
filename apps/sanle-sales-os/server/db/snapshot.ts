@@ -31,6 +31,11 @@ function databaseConfigured() {
   return postgresUrl() !== ""
 }
 
+/** 线上配置了 Postgres 时，变更请求必须尝试写快照，即使这次启动没能还原旧库。 */
+export function snapshotWritesEnabled(): boolean {
+  return databaseConfigured()
+}
+
 /** Accept a Buffer, a bytea hex string, and only when the payload is a SQLite file. */
 export function coerceSnapshotBytes(value: unknown): Uint8Array | null {
   let bytes: Uint8Array | null = null
@@ -134,27 +139,34 @@ async function readStoredBytes(query: Query): Promise<{ bytes: Uint8Array | null
   let chunkedFailed = false
   if (metaRow) {
     stored = Math.max(stored, Number(metaRow.nbytes) || 0)
-    const rows = await query<{ seq: number | string; hex: string }>(
-      "select seq, encode(bytes, 'hex') as hex from app_snapshot_part where id = $1 order by seq",
-      [SNAPSHOT_ID],
-    )
-    const ordered = [...rows].sort((a, b) => Number(a.seq) - Number(b.seq))
-    if (ordered.length === Number(metaRow.parts) && ordered.length > 0) {
-      const chunks: Buffer[] = []
-      let intact = true
-      for (const row of ordered) {
-        const chunk = hexToBytes(row.hex ?? "")
+    const expected = Number(metaRow.parts)
+    const chunks: Buffer[] = []
+    let intact = expected > 0
+    // 一次把全部分块 encode 出来，结果可能有几十 MB。连接池把这条结果丢掉时，整库会被当成读失败。
+    for (let start = 0; intact && start < expected; start += 4) {
+      const rows = await query<{ seq: number | string; hex: string | null }>(
+        "select seq, encode(bytes, 'hex') as hex from app_snapshot_part where id = $1 and seq >= $2 and seq < $3 order by seq",
+        [SNAPSHOT_ID, start, start + 4],
+      )
+      for (let seq = start; seq < Math.min(expected, start + 4); seq++) {
+        const row = rows.find((item) => Number(item.seq) === seq)
+        const chunk = hexToBytes(row?.hex ?? "")
         if (!chunk) {
           intact = false
           break
         }
         chunks.push(chunk)
       }
-      if (intact) {
-        const joined = Buffer.concat(chunks)
-        if (sha256(joined) === metaRow.sha256 && joined.length === Number(metaRow.nbytes) && isSqliteDatabase(joined)) {
-          return { bytes: joined, stored }
-        }
+    }
+    if (intact) {
+      const joined = Buffer.concat(chunks)
+      const lengthOk = joined.length === Number(metaRow.nbytes)
+      const headerOk = lengthOk && isSqliteDatabase(joined)
+      if (headerOk && sha256(joined) === metaRow.sha256) return { bytes: joined, stored }
+      // 校验和坏了，但拼出来的仍是能打开的 SQLite。不要改去读更小的演示库。
+      if (headerOk && customerMarks(joined)) {
+        console.error("snapshot checksum mismatch; restoring the stored sqlite because it still opens")
+        return { bytes: joined, stored }
       }
     }
     chunkedFailed = true
