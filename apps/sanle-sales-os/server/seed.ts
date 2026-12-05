@@ -22,7 +22,10 @@ function demoVersion(value: unknown): string {
 
 /** Real imports and hand-entered contacts must survive a republish. Do not wipe or re-import the demo over them. */
 function hasCustomerWork(db: Db): boolean {
-  if (db.select().from(accounts).all().some((row) => row.dataOrigin === "real")) return true
+  const rows = db.select().from(accounts).all()
+  if (rows.some((row) => row.dataOrigin === "real")) return true
+  if (rows.some((row) => row.marketCode === "PE" || row.marketCode === "GH" || row.marketCode === "KE")) return true
+  if (rows.some((row) => !row.importKey.startsWith("demo-"))) return true
   if (db.select().from(contacts).all().some((row) => row.importKey.startsWith("manual:"))) return true
   return db.select().from(contactPoints).all().some((row) => row.evidence === "手工添加" || row.evidence === "手工修改")
 }

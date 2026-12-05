@@ -53,25 +53,63 @@ function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex")
 }
 
-function isSqliteDatabase(bytes: Uint8Array): boolean {
-  if (!coerceSnapshotBytes(bytes)) return false
+function openProbe(bytes: Uint8Array): Database | null {
+  if (!coerceSnapshotBytes(bytes)) return null
   const probe = join(tmpdir(), `sanle-probe-${randomUUID()}.db`)
   try {
     writeFileSync(probe, bytes)
-    const db = new Database(probe, { readonly: true })
-    try {
-      db.query("select count(*) as n from sqlite_master").get()
-    } finally {
-      db.close()
-    }
+    return new Database(probe, { readonly: true })
+  } catch {
+    rmSync(probe, { force: true })
+    rmSync(`${probe}-wal`, { force: true })
+    rmSync(`${probe}-shm`, { force: true })
+    return null
+  }
+}
+
+function closeProbe(db: Database) {
+  const filename = db.filename
+  db.close()
+  if (filename && filename !== ":memory:") {
+    rmSync(filename, { force: true })
+    rmSync(`${filename}-wal`, { force: true })
+    rmSync(`${filename}-shm`, { force: true })
+  }
+}
+
+function isSqliteDatabase(bytes: Uint8Array): boolean {
+  const db = openProbe(bytes)
+  if (!db) return false
+  try {
+    db.query("select count(*) as n from sqlite_master").get()
     return true
   } catch {
     return false
   } finally {
-    rmSync(probe, { force: true })
-    rmSync(`${probe}-wal`, { force: true })
-    rmSync(`${probe}-shm`, { force: true })
+    closeProbe(db)
   }
+}
+
+/** 演示库没有真实客户，也没有手工联系人。用它覆盖已有快照会丢掉秘鲁/加纳/肯尼亚导入。 */
+function customerMarks(bytes: Uint8Array): { real: number; manual: number } | null {
+  const db = openProbe(bytes)
+  if (!db) return null
+  try {
+    const count = (sql: string) => Number((db.query(sql).get() as { n: number } | null)?.n ?? 0)
+    const real = count("select count(*) as n from accounts where data_origin = 'real'")
+    const manualContacts = count("select count(*) as n from contacts where import_key like 'manual:%'")
+    const manualPoints = count("select count(*) as n from contact_points where evidence in ('手工添加', '手工修改')")
+    return { real, manual: manualContacts + manualPoints }
+  } catch {
+    return null
+  } finally {
+    closeProbe(db)
+  }
+}
+
+function hasCustomerWorkBytes(bytes: Uint8Array): boolean {
+  const marks = customerMarks(bytes)
+  return Boolean(marks && (marks.real > 0 || marks.manual > 0))
 }
 
 function clearSidecars(path: string) {
@@ -93,6 +131,7 @@ async function readStoredBytes(query: Query): Promise<{ bytes: Uint8Array | null
   )
   let stored = 0
   const metaRow = meta[0]
+  let chunkedFailed = false
   if (metaRow) {
     stored = Math.max(stored, Number(metaRow.nbytes) || 0)
     const rows = await query<{ seq: number | string; hex: string }>(
@@ -118,6 +157,7 @@ async function readStoredBytes(query: Query): Promise<{ bytes: Uint8Array | null
         }
       }
     }
+    chunkedFailed = true
   }
   const legacy = await query<{ hex: string | null; n: number | string | null }>(
     "select encode(bytes, 'hex') as hex, octet_length(bytes) as n from app_snapshot where id = $1",
@@ -126,7 +166,10 @@ async function readStoredBytes(query: Query): Promise<{ bytes: Uint8Array | null
   const legacyBytes = Number(legacy[0]?.n ?? 0) || 0
   stored = Math.max(stored, legacyBytes)
   const decoded = legacy[0]?.hex ? hexToBytes(legacy[0].hex) : null
-  if (decoded && isSqliteDatabase(decoded)) return { bytes: decoded, stored }
+  // 超过 512KB 的库不再回写单行 app_snapshot，里面会留下更早的演示库。
+  // 分块校验失败时如果把这份更小的演示库当成还原成功，启动后的保存会盖掉已导入客户。
+  const legacyIsStale = chunkedFailed && legacyBytes > 0 && legacyBytes < stored
+  if (decoded && !legacyIsStale && isSqliteDatabase(decoded)) return { bytes: decoded, stored }
   return { bytes: null, stored }
 }
 
@@ -222,6 +265,24 @@ export async function saveSqliteSnapshot(path: string, sqlite: SqliteLike): Prom
   if (!isSqliteDatabase(bytes)) {
     console.error("snapshot save skipped: sqlite bytes are not a database")
     return false
+  }
+  if (!hasCustomerWorkBytes(bytes)) {
+    try {
+      const existing = await withPgClient((query) => readStoredBytes(query))
+      if (existing.bytes) {
+        const kept = customerMarks(existing.bytes)
+        if (!kept || kept.real > 0 || kept.manual > 0) {
+          console.error("snapshot save refused: would replace imported customers with a demo database")
+          return false
+        }
+      } else if (existing.stored >= 100) {
+        console.error("snapshot save refused: stored snapshot is not readable")
+        return false
+      }
+    } catch (err) {
+      console.error("snapshot save refused:", safeReason(err))
+      return false
+    }
   }
   try {
     return await writeSnapshot(bytes)
