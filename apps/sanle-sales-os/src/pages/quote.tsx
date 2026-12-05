@@ -77,7 +77,7 @@ type PriceLine = {
 type History = { chinaPrices: { lines: PriceLine[]; note: string; withPrice: number; zeroAmount: number; noUnitPrice: number } }
 
 export function QuotePage() {
-  const { origin } = useOrigin()
+  const { origin, customersOnly } = useOrigin()
   const [params] = useSearchParams()
   const accounts = useQuery({
     queryKey: ["accounts", origin, "quote"],
@@ -220,7 +220,7 @@ export function QuotePage() {
             <Field label="售价 美元/㎡"><input className={inputCls} type="number" value={inputs.sellUsdPerM2 ?? ""} onChange={num("sellUsdPerM2")} placeholder="FOB 确认前不要外发" /></Field>
           </div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={inputs.fobConfirmed} onChange={(e) => setInputs({ ...inputs, fobConfirmed: e.target.checked })} />真实 FOB 已向工厂确认</label>
-          {origin === "sample" && (
+          {!customersOnly && origin === "sample" && (
             <Button variant="outline" onClick={() => setInputs({ ...inputs, exwRmbPerSheet: 86.5, fxRate: 6.7, palletFlatRmb: 150, palletVertRmb: 300 })}>填入演示成本（不是三乐报价）</Button>
           )}
           <Button disabled={!account || (inputs.sellUsdPerM2 != null && !inputs.fobConfirmed)} onClick={() => save.mutate()}>保存内部试算</Button>

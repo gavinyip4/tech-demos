@@ -37,7 +37,8 @@ import { importPeru } from "./importers/peru"
 import { importShortlist } from "./importers/shortlist"
 import { applyVerifiedContacts } from "./importers/verified-contacts"
 import { LOCAL_PACK_DIR, localPackAvailable, maxUploadBytes, unpackZips } from "./importers/upload"
-import { accountCards, accountDetail, accountPriceHistory, dashboard, marketOverview, meta, orderWithIssues, qualityReport, todayQueue, type Origin } from "./queries"
+import { customersOnlyDeploy, effectiveOrigin } from "./origin-policy"
+import { accountCards, accountDetail, accountPriceHistory, dashboard, marketOverview, meta, orderWithIssues, qualityReport, todayQueue } from "./queries"
 
 const quoteInput = z.object({
   thicknessMm: z.number().nullable(),
@@ -125,10 +126,6 @@ function sameToken(given: string, expected: string): boolean {
   return timingSafeEqual(a, b)
 }
 
-function originOf(value: string | undefined): Origin {
-  return value === "real" ? "real" : "sample"
-}
-
 async function body<T>(c: { req: { json: () => Promise<unknown> } }, schema: z.ZodType<T>): Promise<T> {
   const parsed = schema.safeParse(await c.req.json())
   if (!parsed.success) throw new HttpError("输入不正确", 400, { issues: parsed.error.issues })
@@ -163,11 +160,11 @@ export function createApp(db: Db) {
     return next()
   })
   app.get("/api/health", (c) => c.json({ ok: true }))
-  app.get("/api/meta", (c) => c.json(meta(db, originOf(c.req.query("origin")))))
-  app.get("/api/today", (c) => c.json(todayQueue(db, originOf(c.req.query("origin")))))
-  app.get("/api/dashboard", (c) => c.json(dashboard(db, originOf(c.req.query("origin")))))
+  app.get("/api/meta", (c) => c.json(meta(db, effectiveOrigin(c.req.query("origin")))))
+  app.get("/api/today", (c) => c.json(todayQueue(db, effectiveOrigin(c.req.query("origin")))))
+  app.get("/api/dashboard", (c) => c.json(dashboard(db, effectiveOrigin(c.req.query("origin")))))
   app.get("/api/accounts", (c) => {
-    let rows = accountCards(db, originOf(c.req.query("origin")))
+    let rows = accountCards(db, effectiveOrigin(c.req.query("origin")))
     const q = (c.req.query("q") ?? "").trim().toLowerCase()
     const market = c.req.query("market")
     const tier = c.req.query("tier")
@@ -237,7 +234,7 @@ export function createApp(db: Db) {
     return c.json(stopEnrollment(db, c.req.param("id"), input.type))
   })
   app.post("/api/tasks/:id/done", (c) => c.json(completeTask(db, c.req.param("id"))))
-  app.get("/api/inbox", (c) => c.json(listInbox(db, originOf(c.req.query("origin")))))
+  app.get("/api/inbox", (c) => c.json(listInbox(db, effectiveOrigin(c.req.query("origin")))))
   app.get("/api/inbox/status", (c) => c.json(connectorStatus()))
   app.post("/api/inbox/paste", async (c) => {
     const input = await body(c, z.object({
@@ -281,7 +278,7 @@ export function createApp(db: Db) {
     return c.json(patchOpportunity(db, c.req.param("id"), input as { stage?: OpportunityStage }))
   })
   app.get("/api/pipeline", (c) => {
-    const cards = new Map(accountCards(db, originOf(c.req.query("origin"))).map((a) => [a.id, a]))
+    const cards = new Map(accountCards(db, effectiveOrigin(c.req.query("origin"))).map((a) => [a.id, a]))
     const rows = db.select().from(deals).all().filter((d) => cards.has(d.accountId))
     return c.json(rows.map((d) => ({ ...d, accountName: cards.get(d.accountId)?.name ?? "", tier: cards.get(d.accountId)?.tier })))
   })
@@ -317,11 +314,11 @@ export function createApp(db: Db) {
   })
   app.get("/api/quotes", (c) => {
     const id = c.req.query("accountId")
-    const ids = new Set(accountCards(db, originOf(c.req.query("origin"))).map((a) => a.id))
+    const ids = new Set(accountCards(db, effectiveOrigin(c.req.query("origin"))).map((a) => a.id))
     return c.json(db.select().from(quotes).all().filter((q) => ids.has(q.accountId) && (!id || q.accountId === id)))
   })
   app.get("/api/orders", (c) => {
-    const cards = new Map(accountCards(db, originOf(c.req.query("origin"))).map((a) => [a.id, a.name]))
+    const cards = new Map(accountCards(db, effectiveOrigin(c.req.query("origin"))).map((a) => [a.id, a.name]))
     const rows = db.select().from(orders).all().filter((o) => cards.has(o.accountId))
     return c.json(rows.map((o) => ({ ...orderWithIssues(db, o.id), accountName: cards.get(o.accountId) })))
   })
@@ -332,11 +329,11 @@ export function createApp(db: Db) {
   })
   app.post("/api/orders", async (c) => c.json(saveOrder(db, await body(c, orderInput))))
   app.get("/api/markets", (c) => {
-    const cards = accountCards(db, originOf(c.req.query("origin")))
+    const cards = accountCards(db, effectiveOrigin(c.req.query("origin")))
     return c.json(db.select().from(markets).all().map((m) => ({ ...m, accounts: cards.filter((a) => a.marketCode === m.code).length })))
   })
-  app.get("/api/markets/:code", (c) => c.json(marketOverview(db, c.req.param("code"), originOf(c.req.query("origin")))))
-  app.get("/api/quality", (c) => c.json(qualityReport(db, originOf(c.req.query("origin")))))
+  app.get("/api/markets/:code", (c) => c.json(marketOverview(db, c.req.param("code"), effectiveOrigin(c.req.query("origin")))))
+  app.get("/api/quality", (c) => c.json(qualityReport(db, effectiveOrigin(c.req.query("origin")))))
   app.get("/api/loading", (c) => {
     const thickness = Number(c.req.query("thickness"))
     const length = Number(c.req.query("length") ?? 1220)
@@ -355,7 +352,7 @@ export function createApp(db: Db) {
       source: z.string(),
       observedAt: z.string().nullable().optional(),
     }))
-    return c.json(addCompetitor(db, { ...input, dataOrigin: originOf(c.req.query("origin")) }))
+    return c.json(addCompetitor(db, { ...input, dataOrigin: effectiveOrigin(c.req.query("origin")) }))
   })
   app.get("/api/views", (c) => c.json(db.select().from(savedViews).all()))
   app.post("/api/views", async (c) => {
@@ -374,6 +371,7 @@ export function createApp(db: Db) {
       localPack: localPackAvailable(),
       duplicateGroups: dupes.length,
       duplicateExtras: dupes.reduce((sum, g) => sum + (g.count - 1), 0),
+      customersOnly: customersOnlyDeploy(),
     })
   })
   app.get("/api/import/dedupe", (c) => {

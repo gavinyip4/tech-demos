@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ApiError, api, upload } from "@/lib/api"
+import { CustomerEmptyCallout } from "@/lib/customer-empty-hint"
 import { useOrigin } from "@/origin"
 
 type Report = {
@@ -12,6 +13,7 @@ type Report = {
 type Status = {
   realAccounts: number
   sampleAccounts: number
+  customersOnly?: boolean
   localPack: boolean
   duplicateGroups?: number
   duplicateExtras?: number
@@ -42,7 +44,7 @@ type VerifiedResult = {
 const SEV: Record<string, string> = { high: "高", medium: "中", low: "低", info: "说明" }
 
 export function DataPage() {
-  const { origin, setOrigin } = useOrigin()
+  const { origin, setOrigin, customersOnly } = useOrigin()
   const qc = useQueryClient()
   const report = useQuery({ queryKey: ["quality", origin], queryFn: () => api<Report>(`/api/quality?origin=${origin}`) })
   const status = useQuery({ queryKey: ["import-status"], queryFn: () => api<Status>("/api/import/status") })
@@ -59,8 +61,8 @@ export function DataPage() {
 
   function done(text: string) {
     setError("")
-    setMessage(`${text}。客户列表已切到「已导入」`)
-    setOrigin("real")
+    setMessage(customersOnly ? `${text}。客户列表已更新。` : `${text}。客户列表已切到「已导入」`)
+    if (!customersOnly) setOrigin("real")
     qc.invalidateQueries()
   }
 
@@ -145,8 +147,13 @@ export function DataPage() {
     <div className="space-y-4">
       <div>
         <h1 className="text-xl font-semibold">数据</h1>
-        <p className="text-sm text-muted-foreground">右上角「演示」是合成客户。「已导入」才是秘鲁、加纳、肯尼亚。上传成功后会自动切过去。系统不外发。</p>
+        <p className="text-sm text-muted-foreground">
+          {customersOnly
+            ? "线上环境只显示秘鲁、加纳、肯尼亚等已导入客户。请用下面两个上传区入库；上传成功会写入持久库。系统不外发。"
+            : "右上角「演示」是合成客户。「已导入」才是秘鲁、加纳、肯尼亚。上传成功后会自动切过去。系统不外发。"}
+        </p>
       </div>
+      {(customersOnly || origin === "real") && status.data?.realAccounts === 0 && <CustomerEmptyCallout />}
       <section className="space-y-3 rounded-xl border bg-card p-4">
         <h2 className="text-sm font-semibold">加纳 / 肯尼亚名单</h2>
         <p className="text-sm text-muted-foreground">
@@ -227,7 +234,11 @@ export function DataPage() {
       {status.isError && !error && (
         <p className="text-sm text-destructive">{failMessage(status.error, "无法读取导入状态")}</p>
       )}
-      <p className="text-xs text-muted-foreground">已导入 {status.data?.realAccounts ?? "…"} 家，演示 {status.data?.sampleAccounts ?? "…"} 家。当前查看：{origin === "real" ? "已导入" : "演示"}。</p>
+      <p className="text-xs text-muted-foreground">
+        {customersOnly
+          ? `已导入客户 ${status.data?.realAccounts ?? "…"} 家。`
+          : `已导入 ${status.data?.realAccounts ?? "…"} 家，演示 ${status.data?.sampleAccounts ?? "…"} 家。当前查看：${origin === "real" ? "已导入" : "演示"}。`}
+      </p>
       <div className="flex gap-3 text-sm">
         {[...grouped.entries()].map(([k, n]) => <span key={k} className="rounded-full bg-card px-3 py-1 ring-1 ring-foreground/10">{SEV[k] ?? k} {n}</span>)}
       </div>

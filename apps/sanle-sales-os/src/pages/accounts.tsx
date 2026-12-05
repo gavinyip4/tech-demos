@@ -3,6 +3,7 @@ import { useMemo, useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { Confidence, Light, Tier } from "@/components/bits"
 import { api, usdWan } from "@/lib/api"
+import { CustomerEmptyCallout, CUSTOMER_UPLOAD_HINT } from "@/lib/customer-empty-hint"
 import { useOrigin } from "@/origin"
 import { inputCls, STAGES } from "@/components/bits"
 
@@ -24,7 +25,7 @@ type Card = {
 }
 
 export function AccountsPage() {
-  const { origin } = useOrigin()
+  const { origin, customersOnly } = useOrigin()
   const [params, setParams] = useSearchParams()
   const [q, setQ] = useState(params.get("q") ?? "")
   const query = useMemo(() => {
@@ -37,6 +38,10 @@ export function AccountsPage() {
     return sp.toString()
   }, [origin, params, q])
   const list = useQuery({ queryKey: ["accounts", query], queryFn: () => api<Card[]>(`/api/accounts?${query}`) })
+  const status = useQuery({ queryKey: ["import-status"], queryFn: () => api<{ realAccounts: number }>("/api/import/status") })
+  const filteredEmpty = (list.data?.length ?? 0) === 0 && !list.isLoading
+  const realTotal = status.data?.realAccounts ?? 0
+  const hasActiveFilters = Boolean(q || params.get("tier") || params.get("stage") || params.get("market") || params.get("action") || params.get("light"))
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value)
@@ -94,7 +99,18 @@ export function AccountsPage() {
           </Link>
         ))}
       </div>
-      {list.data?.length === 0 && <p className="text-sm text-muted-foreground">{origin === "sample" ? "演示里没有符合条件的客户。真实客户在右上角「已导入」，没有的话先到「数据」页上传。" : "已导入里还没有客户。到「数据」页上传秘鲁包和精简名单。"}</p>}
+      {filteredEmpty && realTotal === 0 && (customersOnly || origin === "real") && <CustomerEmptyCallout />}
+      {filteredEmpty && !(realTotal === 0 && (customersOnly || origin === "real")) && (
+        <p className="text-sm text-muted-foreground">
+          {origin === "sample"
+            ? "演示里没有符合条件的客户。真实客户在右上角「已导入」，没有的话先到「数据」页上传。"
+            : realTotal > 0 && hasActiveFilters
+              ? `已导入共有 ${realTotal} 家客户，当前筛选下没有结果。请放宽分层、阶段等条件，或清空搜索框。`
+              : realTotal > 0
+                ? `已导入共有 ${realTotal} 家客户，但当前列表为空。若刚上传完，请刷新页面；也可到「数据」页确认导入是否成功。`
+                : CUSTOMER_UPLOAD_HINT}
+        </p>
+      )}
     </div>
   )
 }

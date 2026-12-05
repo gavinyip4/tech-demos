@@ -1,7 +1,7 @@
 import { eq, inArray } from "drizzle-orm"
 import { existsSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { ROOT, type Db } from "./db/client"
+import { ROOT, hostedRuntime, type Db } from "./db/client"
 import { ensureBase, saveDeal, saveOrder } from "./actions"
 import { addDays, todayStr } from "./domain/dates"
 import { lintOutreach } from "./domain/outreach-lint"
@@ -32,6 +32,11 @@ function hasCustomerWork(db: Db): boolean {
 
 export function ensureSeed(db: Db) {
   ensureBase(db)
+  if (hostedRuntime()) {
+    ensureSignature(db)
+    setDemoVersion(db, "8")
+    return
+  }
   const version = demoVersion(db.select().from(settings).where(eq(settings.key, "demoBriefVersion")).get()?.value)
   if (version === "8") return
   if (hasCustomerWork(db)) {
