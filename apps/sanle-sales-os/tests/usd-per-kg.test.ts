@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { DENSITY_KG_PER_M3, STANDARD_BOARD, toUsdPerKg } from "../server/domain/usd-per-kg"
+import { parseSpec } from "../server/domain/account-intel"
+import { DENSITY_KG_PER_M3, toUsdPerKg } from "../server/domain/usd-per-kg"
 
 describe("usd per kg", () => {
   test("kilogram customs unit uses the declared price and ignores thickness", () => {
@@ -37,14 +38,12 @@ describe("usd per kg", () => {
     expect(row.m2BasisLabel).toBe("申报单位就是平方米")
   })
 
-  test("a sheet with no size uses the knowledge-base standard board", () => {
-    const kgEach = STANDARD_BOARD.areaM2 * (6 / 1000) * 1500
-    const row = toUsdPerKg({ unit: "PCS", unitPriceUsd: kgEach, thicknessMm: 6, lengthMm: null, widthMm: null })
-    expect(STANDARD_BOARD.areaM2).toBe(2.9768)
-    expect(row.basis).toBe("converted")
-    expect(row.usdPerKg).toBeCloseTo(1, 6)
-    expect(row.usdPerM2).toBeCloseTo(kgEach / STANDARD_BOARD.areaM2, 6)
-    expect(row.note).toContain("1220×2440")
+  test("a sheet with no size is not guessed", () => {
+    const row = toUsdPerKg({ unit: "PCS", unitPriceUsd: 26.7912, thicknessMm: 6, lengthMm: null, widthMm: null })
+    expect(row.basis).toBe("unavailable")
+    expect(row.usdPerKg).toBeNull()
+    expect(row.usdPerM2).toBeNull()
+    expect(row.basisLabel).toBe("不能折算")
   })
 
   test("a documented 1200 by 2400 sheet uses that area", () => {
@@ -72,11 +71,46 @@ describe("usd per kg", () => {
     expect(row.basisLabel).toBe("不能折算")
   })
 
-  test("a sheet without thickness still keeps dollars per square meter", () => {
-    const row = toUsdPerKg({ unit: "片", unitPriceUsd: 29.768, thicknessMm: null, lengthMm: null, widthMm: null })
+  test("a sheet without thickness still keeps dollars per square meter when both sides are written", () => {
+    const row = toUsdPerKg({ unit: "片", unitPriceUsd: 29.768, thicknessMm: null, lengthMm: 2440, widthMm: 1220 })
     expect(row.usdPerKg).toBeNull()
     expect(row.basisLabel).toBe("不能折算")
-    expect(row.usdPerM2).toBeCloseTo(29.768 / STANDARD_BOARD.areaM2, 6)
-    expect(row.m2BasisLabel).toBe("按知识库折算")
+    expect(row.usdPerM2).toBeCloseTo(29.768 / (1.22 * 2.44), 4)
+  })
+
+  test("a fiber-cement piece price uses 1.5 g/cm3 standard weight", () => {
+    const spec = parseSpec("纤维水泥板 6×1220×2440")
+    expect(spec).toEqual({ thicknessMm: 6, lengthMm: 2440, widthMm: 1220 })
+    const standardKg = (1220 / 1000) * (2440 / 1000) * 6 * 1.5
+    const row = toUsdPerKg({ unit: "张", unitPriceUsd: 12, thicknessMm: spec.thicknessMm, lengthMm: spec.lengthMm, widthMm: spec.widthMm })
+    expect(standardKg).toBeCloseTo(26.7912, 4)
+    expect(row.originalPrice).toBe(12)
+    expect(row.usdPerM2).toBeCloseTo(12 / (1.22 * 2.44), 4)
+    expect(row.usdPerKg).toBeCloseTo(12 / standardKg, 4)
+    expect(row.usdPerKg).toBeGreaterThan(0.2)
+    expect(row.usdPerKg).toBeLessThan(5)
+    const previousPieceAsSquareMeter = 12 / (6 * 1.5)
+    expect(previousPieceAsSquareMeter).toBeGreaterThan((row.usdPerKg ?? 0) * 2)
+  })
+
+  test("a calcium silicate square-meter price is high if density is left out", () => {
+    const spec = parseSpec("硅酸钙板 8*1220*2440")
+    expect(spec.thicknessMm).toBe(8)
+    const row = toUsdPerKg({ unit: "平方米", unitPriceUsd: 3.6, thicknessMm: spec.thicknessMm, lengthMm: spec.lengthMm, widthMm: spec.widthMm })
+    expect(row.originalPrice).toBe(3.6)
+    expect(row.usdPerM2).toBe(3.6)
+    expect(row.usdPerKg).toBeCloseTo(3.6 / (8 * 1.5), 6)
+    expect(row.usdPerKg).toBeCloseTo(0.3, 6)
+    const previousWithoutDensity = 3.6 / 8
+    expect(previousWithoutDensity).toBeCloseTo((row.usdPerKg ?? 0) * 1.5, 6)
+    expect(previousWithoutDensity).toBeGreaterThan(row.usdPerKg ?? 0)
+  })
+
+  test("plates without one side of 厚×宽×长 are not converted", () => {
+    const spec = parseSpec("fiber cement board 6×1220")
+    expect(spec).toEqual({ thicknessMm: null, lengthMm: null, widthMm: null })
+    const row = toUsdPerKg({ unit: "Plates", unitPriceUsd: 10, thicknessMm: spec.thicknessMm, lengthMm: spec.lengthMm, widthMm: spec.widthMm })
+    expect(row.basisLabel).toBe("不能折算")
+    expect(row.usdPerKg).toBeNull()
   })
 })

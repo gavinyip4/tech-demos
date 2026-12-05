@@ -56,7 +56,7 @@ export function MarketPage() {
       {overview.data && (
         <section className="rounded-xl border bg-card p-4">
           <h2 className="text-sm font-medium">样本单价（原单位与美元/公斤）</h2>
-          <p className="mt-1 text-xs text-muted-foreground">海关数量单位已是公斤的，美元/公斤用申报单价。按平方米或按片申报的，按密度 1500 kg/m³ 折算；按片且没有长宽时用标准板 1220×2440 mm（2.9768 ㎡），写了长和宽就按长×宽。没有厚度则美元/公斤标不能折算。原单位和折算结果都留着。</p>
+          <p className="mt-1 text-xs text-muted-foreground">数量单位是张/片或平方米、净重又空着时，从品名读厚×宽×长，按纤维水泥板和硅酸钙板的 1.5 g/cm³ 算标准重量，再得到美元/公斤。申报的美元/㎡或美元/片留在旁边。缺厚度或缺尺寸标不能折算，不猜。</p>
           <div className="mt-3 overflow-x-auto">
             <table className="w-full min-w-[640px] text-left text-sm">
               <thead className="text-xs text-muted-foreground">

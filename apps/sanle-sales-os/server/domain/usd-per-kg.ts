@@ -2,15 +2,15 @@
  * 市场价 / 报价同时保留美元/公斤和美元/㎡。一边算不出来就标不能折算，不把另一边盖掉。
  *
  * 数字只来自已写明的口径，不估算：
- * - 密度 1500 kg/m³：sanle-business-rules §3（Gavin 2026-12 统一值）。
+ * - 纤维水泥板、硅酸钙板行业密度 1.5 g/cm³ = 1500 kg/m³（sanle-business-rules §3）。
  *   不用 CN/12 逐规格实测密度（6 mm 三乐缺测，禁止补），也不用 CN/11 装柜单重反推。
- * - 标准板 1220×2440 mm = 2.9768 ㎡/片：知识库 CN/01 快速换算原文。只在按片申报且长宽都没写时使用。
- * - 货描写了长和宽（例如 1200×2400、1220×3000，或其他明确毫米数）：面积 = 长(m) × 宽(m)。
- * - 只读到一边、或没有厚度：不能折算，不猜缺的那一边，也不猜厚度。
+ * - 净重为空、数量单位是张/片或平方米时，用品名里的厚×宽×长算标准重量。
+ *   标准重量 kg = 长(m) × 宽(m) × 厚(mm) × 1.5。1 m² × 1 mm × 1.5 g/cm³ = 1.5 kg。
+ * - 厚、宽、长缺任何一边：不能折算，不套 1220×2440，不猜厚度。
  *
- * 公式（密度 1500 时）：美元/公斤 = 美元/㎡ ÷（厚度 mm × 1.5）。
- * 反过来：美元/㎡ = 美元/公斤 ×（厚度 mm × 1.5）。
- * 海关数量单位已是公斤：美元/公斤直接用申报单价。按片：美元/公斤 = 片价 ÷（面积 m² × 厚度 mm × 1.5），美元/㎡ = 片价 ÷ 面积。
+ * 平方米：美元/公斤 = 申报单价 ÷（厚度 mm × 1.5）。
+ * 张/片：美元/公斤 = 片价 ÷ 标准重量。申报的美元/㎡或美元/片留在旁边。
+ * 海关数量单位已是公斤：美元/公斤就是申报单价。
  */
 
 export const DENSITY_KG_PER_M3 = 1500
@@ -70,15 +70,12 @@ type Area =
   | { ok: true; areaM2: number; label: string; omitted: boolean }
   | { ok: false; note: string }
 
-/** 长宽都空：标准板。只空一边：不能折算。两边都写了：用长×宽，不限死三档规格。 */
+/** 厚×宽×长都要有。缺一边不套标准板。 */
 function sheetArea(lengthMm: number | null, widthMm: number | null): Area {
   const length = positive(lengthMm)
   const width = positive(widthMm)
-  if (length == null && width == null) {
-    return { ok: true, areaM2: STANDARD_BOARD.areaM2, label: STANDARD_BOARD.label, omitted: true }
-  }
   if (length == null || width == null) {
-    return { ok: false, note: "只读到一边的尺寸，不猜测另一边，不能折算" }
+    return { ok: false, note: "货描没有厚×宽×长里的长和宽，不猜测尺寸，不能折算" }
   }
   const areaM2 = (length / 1000) * (width / 1000)
   const a = Math.round(Math.min(length, width))
@@ -158,35 +155,34 @@ export function toUsdPerKg(input: UsdKgInput): UsdKgResult {
       usdPerKg: price / (thickness * 1.5),
       basis: "converted",
       basisLabel: "按知识库折算",
-      note: `平方米单价 ÷（${thickness} mm × 1500 kg/m³）。密度是业务统一值，不是逐规格实测`,
+      note: `标准重量 ${thickness} mm × 1.5 g/cm³ = ${(thickness * 1.5).toFixed(1)} kg/㎡。申报的美元/㎡留下，CIF 美元/公斤 = 单价 ÷ 标准重量`,
     })
   }
 
   if (kind === "sheet") {
-    if (thickness == null) {
-      const area = sheetArea(input.lengthMm, input.widthMm)
-      if (!area.ok) return row(input, price, { note: `${area.note}，也没有厚度`, m2Note: area.note })
-      const sizeNote = area.omitted ? "货描没有长宽，按知识库标准板 1220×2440 mm（2.9768 ㎡/片）" : `按货描尺寸 ${area.label} mm`
-      return row(input, price, {
-        usdPerM2: price / area.areaM2,
-        m2Basis: "converted",
-        m2BasisLabel: "按知识库折算",
-        note: "按片申报，没有厚度，不能折成美元/公斤",
-        m2Note: `${sizeNote}。片价 ÷ 面积得到美元/㎡，不靠厚度`,
-      })
-    }
     const area = sheetArea(input.lengthMm, input.widthMm)
     if (!area.ok) return row(input, price, { note: area.note, m2Note: area.note })
-    const sizeNote = area.omitted ? "货描没有长宽，按知识库标准板 1220×2440 mm（2.9768 ㎡/片）" : `按货描尺寸 ${area.label} mm`
+    const perM2 = price / area.areaM2
+    const sizeNote = `按品名尺寸 ${area.label} mm`
+    if (thickness == null) {
+      return row(input, price, {
+        usdPerM2: perM2,
+        m2Basis: "converted",
+        m2BasisLabel: "按知识库折算",
+        note: "按片申报，没有厚度，不能用 1.5 g/cm³ 算标准重量",
+        m2Note: `${sizeNote}。片价 ÷ 面积得到美元/㎡，厚度空着所以公斤不能折算`,
+      })
+    }
+    const standardKg = area.areaM2 * thickness * 1.5
     return row(input, price, {
-      usdPerKg: price / (area.areaM2 * thickness * 1.5),
-      usdPerM2: price / area.areaM2,
+      usdPerKg: price / standardKg,
+      usdPerM2: perM2,
       basis: "converted",
       basisLabel: "按知识库折算",
       m2Basis: "converted",
       m2BasisLabel: "按知识库折算",
-      note: `${sizeNote}，厚度 ${thickness} mm，密度 1500 kg/m³`,
-      m2Note: `${sizeNote}。片价 ÷ 面积，美元/公斤另用厚度折，两格都留着`,
+      note: `${sizeNote}，厚 ${thickness} mm。标准重量 ${standardKg.toFixed(2)} kg/片 = 面积 × 厚度 × 1.5 g/cm³。CIF 美元/公斤 = 片价 ÷ 标准重量`,
+      m2Note: `${sizeNote}。申报片价留下，美元/㎡ = 片价 ÷ 面积`,
     })
   }
 

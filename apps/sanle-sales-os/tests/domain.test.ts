@@ -135,6 +135,7 @@ describe("account intel", () => {
 
   test("size is read only from an explicit pattern", () => {
     expect(parseSpec("4mm 1220x2440 flat")).toEqual({ thicknessMm: 4, lengthMm: 2440, widthMm: 1220 })
+    expect(parseSpec("纤维水泥板 6×1220×2440")).toEqual({ thicknessMm: 6, lengthMm: 2440, widthMm: 1220 })
     expect(parseSpec("placas sin medida")).toEqual({ thicknessMm: null, lengthMm: null, widthMm: null })
   })
 
@@ -266,8 +267,9 @@ describe("sample import", () => {
     expect(declared?.perKg.usdPerKg).toBe(0.18)
     expect(declared?.perKg.usdPerM2).toBeCloseTo(0.18 * 6 * 1.5, 4)
     const standard = prices.find((row) => row.description?.includes("no size"))
-    expect(standard?.perKg.usdPerKg).toBeCloseTo(1, 4)
-    expect(standard?.perKg.usdPerM2).toBeCloseTo(26.7912 / 2.9768, 4)
+    expect(standard?.perKg.basis).toBe("unavailable")
+    expect(standard?.perKg.usdPerKg).toBeNull()
+    expect(standard?.perKg.originalPrice).toBe(26.7912)
     const odd = prices.find((row) => row.description?.includes("1000x2000"))
     expect(odd?.perKg.basis).toBe("converted")
     expect(odd?.perKg.usdPerM2).toBeCloseTo(10, 4)

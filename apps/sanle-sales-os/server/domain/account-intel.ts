@@ -39,21 +39,37 @@ export function normalizeShipment(row: Shipment): Shipment {
   }
 }
 
+function boardSide(n: number): number | null {
+  if (n >= 600 && n <= 3660) return n
+  return null
+}
+
+function thicknessOf(n: number): number | null {
+  if (n >= 3 && n <= 30) return n
+  return null
+}
+
+/** 品名里的厚×宽×长。缺一边就不补。已写「6mm … 1220×2440」的也认。 */
 export function parseSpec(description: string): { thicknessMm: number | null; lengthMm: number | null; widthMm: number | null } {
   const text = description.replace(/,/g, " ")
-  const thick = text.match(/(\d+(?:\.\d+)?)\s*mm\b/i)
-  let thicknessMm: number | null = null
-  if (thick) {
-    const n = Number(thick[1])
-    if (n >= 3 && n <= 30) thicknessMm = n
+  const triple = text.match(/(\d+(?:\.\d+)?)\s*(?:mm)?\s*[x×*]\s*(?:宽|长)?\s*(\d{3,4})\s*(?:mm)?\s*[x×*]\s*(?:宽|长)?\s*(\d{3,4})\s*(?:mm)?/i)
+  if (triple) {
+    const thicknessMm = thicknessOf(Number(triple[1]))
+    const a = boardSide(Number(triple[2]))
+    const b = boardSide(Number(triple[3]))
+    if (thicknessMm != null && a != null && b != null) {
+      return { thicknessMm, lengthMm: Math.max(a, b), widthMm: Math.min(a, b) }
+    }
   }
+  const thick = text.match(/(\d+(?:\.\d+)?)\s*mm\b/i)
+  const thicknessMm = thick ? thicknessOf(Number(thick[1])) : null
   const size = text.match(/(\d{3,4})\s*[x×*]\s*(\d{3,4})/i)
   let lengthMm: number | null = null
   let widthMm: number | null = null
   if (size) {
-    const a = Number(size[1])
-    const b = Number(size[2])
-    if (a >= 600 && a <= 3660 && b >= 600 && b <= 3660) {
+    const a = boardSide(Number(size[1]))
+    const b = boardSide(Number(size[2]))
+    if (a != null && b != null) {
       lengthMm = Math.max(a, b)
       widthMm = Math.min(a, b)
     }
