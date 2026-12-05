@@ -63,6 +63,8 @@ describe("domain", () => {
     })
     expect(empty.cost).toBeNull()
     expect(empty.perKg.sell.usdPerKg).toBeNull()
+    expect(empty.perKg.sell.usdPerM2).toBeNull()
+    expect(empty.perKg.sell.m2BasisLabel).toBe("未填写")
     expect(empty.perKg.cost.usdPerKg).toBeNull()
     expect(empty.sheetsPerContainer).toBe(892)
   })
@@ -75,9 +77,24 @@ describe("domain", () => {
     }, [{ competitor: "演示竞品", priceUsdPerM2: 13.2, spec: "6mm 1220x2440", source: "手工录入" }])
     expect(quoted.perKg.sell.basis).toBe("converted")
     expect(quoted.perKg.sell.usdPerKg).toBeCloseTo(1, 6)
+    expect(quoted.perKg.sell.usdPerM2).toBe(9)
+    expect(quoted.perKg.sell.m2BasisLabel).toBe("按平方米录入")
+    expect(quoted.perKg.cost.usdPerM2).toBeGreaterThan(0)
     expect(quoted.perKg.cost.usdPerKg).toBeGreaterThan(0)
     expect(quoted.competitor?.perKg?.min).toBeCloseTo(13.2 / 9, 6)
     expect(quoted.assumptions.some((line) => line.includes("1500"))).toBe(true)
+  })
+
+  test("quote keeps dollars per square meter when thickness is missing", () => {
+    const quoted = buildQuote({
+      thicknessMm: null, lengthMm: 1220, widthMm: 2440, density: "mid", containerType: "20GP", containers: 1, requestedSheets: null,
+      exwRmbPerSheet: null, fxRate: null, palletFlatRmb: null, palletVertRmb: null, singleContainerSurchargeRmb: null, hqSurchargeRmb: null,
+      freightUsdPerContainer: null, insuranceUsd: null, otherRmb: null, sellUsdPerM2: 9, marginFloorPct: 10, incoterm: "CFR", fobConfirmed: false,
+    })
+    expect(quoted.perKg.sell.usdPerM2).toBe(9)
+    expect(quoted.perKg.sell.m2BasisLabel).toBe("按平方米录入")
+    expect(quoted.perKg.sell.usdPerKg).toBeNull()
+    expect(quoted.perKg.sell.basisLabel).toBe("不能折算")
   })
 
   test("order flags quantity, price and missing fields", () => {
@@ -125,6 +142,7 @@ describe("account intel", () => {
     const priced = chinaPrices([ship({})])
     expect(priced.lines[0].perKg.basis).toBe("converted")
     expect(priced.lines[0].perKg.usdPerKg).toBeCloseTo(1.5, 6)
+    expect(priced.lines[0].perKg.usdPerM2).toBe(9)
     expect(priced.lines[0].unitPriceUsd).toBe(9)
     const declared = chinaPrices([ship({ unit: "KGM", unitPriceUsd: 0.18, weightPriceUsd: 0.99, amountUsd: 2160, thicknessMm: 6 })])
     expect(declared.lines[0].perKg.basis).toBe("kg-declared")
@@ -246,10 +264,14 @@ describe("sample import", () => {
     const declared = prices.find((row) => row.perKg.originalUnit === "KGM")
     expect(declared?.perKg.basis).toBe("kg-declared")
     expect(declared?.perKg.usdPerKg).toBe(0.18)
+    expect(declared?.perKg.usdPerM2).toBeCloseTo(0.18 * 6 * 1.5, 4)
     const standard = prices.find((row) => row.description?.includes("no size"))
     expect(standard?.perKg.usdPerKg).toBeCloseTo(1, 4)
+    expect(standard?.perKg.usdPerM2).toBeCloseTo(26.7912 / 2.9768, 4)
     const odd = prices.find((row) => row.description?.includes("1000x2000"))
-    expect(odd?.perKg.basis).toBe("unavailable")
+    expect(odd?.perKg.basis).toBe("converted")
+    expect(odd?.perKg.usdPerM2).toBeCloseTo(10, 4)
+    expect(odd?.perKg.usdPerKg).toBeCloseTo(20 / 24, 4)
     rmSync(dir, { recursive: true, force: true })
   })
 })
