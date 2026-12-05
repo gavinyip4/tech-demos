@@ -30,7 +30,14 @@ type Inputs = {
   fobConfirmed: boolean
 }
 
-type PerKg = { usdPerKg: number | null; basisLabel: string; note: string }
+type PerKg = {
+  usdPerKg: number | null
+  usdPerM2: number | null
+  basisLabel: string
+  m2BasisLabel: string
+  note: string
+  m2Note: string
+}
 type Result = {
   assumptions: string[]
   hints: { level: string; text: string }[]
@@ -158,10 +165,15 @@ export function QuotePage() {
                 {line.qty != null ? ` · ${line.qty} ${line.unit ?? ""}` : ""}
               </p>
               {line.showPrice ? (
-                <div className="mt-2">
-                  <p className="text-lg font-semibold">{line.unitPriceUsd?.toFixed(2)} 美元/{line.unit || "单位空"} <span className="text-sm font-normal text-muted-foreground">金额 {line.amountUsd}</span></p>
-                  <p className="text-sm">{usdKg(line.perKg?.usdPerKg)} · {line.perKg?.basisLabel ?? "不能折算"}</p>
+                <div className="mt-2 space-y-2">
+                  <p className="text-xs text-muted-foreground">金额 {line.amountUsd}</p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <UnitSlot label="申报单价" value={declaredPrice(line.unitPriceUsd, line.unit)} hint="原单位" />
+                    <UnitSlot label="美元/㎡" value={unitAmount(line.perKg?.usdPerM2, 2)} hint={line.perKg?.m2BasisLabel ?? "不能折算"} />
+                    <UnitSlot label="美元/公斤" value={unitAmount(line.perKg?.usdPerKg, 4)} hint={line.perKg?.basisLabel ?? "不能折算"} />
+                  </div>
                   {line.perKg?.note && <p className="text-xs text-muted-foreground">{line.perKg.note}</p>}
+                  {line.perKg?.m2Note && line.perKg.m2Note !== line.perKg.note && <p className="text-xs text-muted-foreground">{line.perKg.m2Note}</p>}
                 </div>
               ) : (
                 <p className="mt-2 text-sm text-rose-700">没有可展示的单价</p>
@@ -232,16 +244,35 @@ export function QuotePage() {
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <Big label="人民币成本" value={result?.cost ? money(result.cost.totalRmb) : "未计算"} />
-            <Big label="美元成本" value={result?.cost?.totalUsd != null ? money(result.cost.totalUsd, 0) : "未计算"} hint={result?.cost?.usdPerM2 != null ? `${result.cost.usdPerM2.toFixed(2)} 美元/㎡` : undefined} />
+            <Big label="美元成本" value={result?.cost?.totalUsd != null ? money(result.cost.totalUsd, 0) : "未计算"} />
             <Big label="毛利" value={result?.margin ? `${result.margin.pct.toFixed(1)}%` : "—"} hint={result?.margin?.belowFloor ? "低于底线" : undefined} />
-            <Big label="成本 美元/公斤" value={usdKg(result?.perKg?.cost.usdPerKg)} hint={result?.perKg?.cost.basisLabel} />
-            <Big label="售价 美元/公斤" value={usdKg(result?.perKg?.sell.usdPerKg)} hint={result?.perKg?.sell.usdPerKg != null ? result.perKg.sell.basisLabel : "售价仍按美元/㎡填写"} />
             <Big label="成本 美元/片" value={result?.cost?.usdPerSheet != null ? result.cost.usdPerSheet.toFixed(2) : "未计算"} />
+          </div>
+          <div className="grid gap-3 lg:grid-cols-2">
+            <Compare
+              title="售价"
+              m2={result?.perKg?.sell.usdPerM2}
+              m2Hint={result?.perKg?.sell.m2BasisLabel ?? "未填写"}
+              kg={result?.perKg?.sell.usdPerKg}
+              kgHint={result?.perKg?.sell.basisLabel ?? "不能折算"}
+              emptyM2="—"
+            />
+            <Compare
+              title="成本"
+              m2={result?.cost ? result.perKg?.cost.usdPerM2 : null}
+              m2Hint={!result?.cost ? "未计算" : result.perKg?.cost.usdPerM2 != null ? result.perKg.cost.m2BasisLabel : "不能折算"}
+              kg={result?.cost ? result.perKg?.cost.usdPerKg : null}
+              kgHint={!result?.cost ? "未计算" : result.perKg?.cost.usdPerKg != null ? result.perKg.cost.basisLabel : (result.perKg?.cost.basisLabel ?? "不能折算")}
+              emptyM2={result?.cost ? "不能折算" : "未计算"}
+              emptyKg={result?.cost ? "不能折算" : "未计算"}
+            />
           </div>
           {result?.competitor && (
             <p className="rounded-lg bg-muted p-3 text-sm">
-              同厚度有你录入的区间 {result.competitor.min}–{result.competitor.max} 美元/㎡
-              {result.competitor.perKg ? `（${result.competitor.perKg.min.toFixed(4)}–${result.competitor.perKg.max.toFixed(4)} 美元/公斤，${result.competitor.perKg.basisLabel}）` : ""}
+              同厚度有你录入的区间 {result.competitor.min.toFixed(2)}–{result.competitor.max.toFixed(2)} 美元/㎡
+              {result.competitor.perKg
+                ? `，并排 ${result.competitor.perKg.min.toFixed(4)}–${result.competitor.perKg.max.toFixed(4)} 美元/公斤（${result.competitor.perKg.basisLabel}）`
+                : "，美元/公斤 不能折算"}
               。{result.competitor.label}
             </p>
           )}
@@ -257,8 +288,51 @@ export function QuotePage() {
   )
 }
 
-function usdKg(n: number | null | undefined) {
-  return n == null ? "—" : `${n.toFixed(4)} 美元/公斤`
+function declaredPrice(price: number | null, unit: string | null) {
+  if (price == null) return "—"
+  return `${price.toFixed(4)} 美元/${unit || "单位空"}`
+}
+
+function unitAmount(n: number | null | undefined, digits: number) {
+  return n == null ? "不能折算" : n.toFixed(digits)
+}
+
+function UnitSlot({ label, value, hint }: { label: string; value: string; hint: string }) {
+  return (
+    <div className="rounded-md bg-muted/50 p-2">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="text-sm font-semibold">{value}</div>
+      <div className="text-xs text-muted-foreground">{hint}</div>
+    </div>
+  )
+}
+
+function Compare({ title, m2, m2Hint, kg, kgHint, emptyM2 = "—", emptyKg = "不能折算" }: {
+  title: string
+  m2: number | null | undefined
+  m2Hint: string
+  kg: number | null | undefined
+  kgHint: string
+  emptyM2?: string
+  emptyKg?: string
+}) {
+  return (
+    <div className="rounded-xl border bg-card p-3">
+      <div className="text-sm font-medium">{title}</div>
+      <div className="mt-2 grid grid-cols-2 gap-3">
+        <div>
+          <div className="text-xs text-muted-foreground">美元/㎡</div>
+          <div className="text-xl font-semibold">{m2 == null ? emptyM2 : m2.toFixed(2)}</div>
+          <div className="text-xs text-muted-foreground">{m2Hint}</div>
+        </div>
+        <div>
+          <div className="text-xs text-muted-foreground">美元/公斤</div>
+          <div className="text-xl font-semibold">{kg == null ? emptyKg : kg.toFixed(4)}</div>
+          <div className="text-xs text-muted-foreground">{kgHint}</div>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 function Big({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
