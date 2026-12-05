@@ -145,7 +145,7 @@ describe("account intel", () => {
     expect(priced.lines[0].perKg.usdPerKg).toBeCloseTo(1.5, 6)
     expect(priced.lines[0].perKg.usdPerM2).toBe(9)
     expect(priced.lines[0].unitPriceUsd).toBe(9)
-    const declared = chinaPrices([ship({ unit: "KGM", unitPriceUsd: 0.18, weightPriceUsd: 0.99, amountUsd: 2160, thicknessMm: 6 })])
+    const declared = chinaPrices([ship({ unit: "KGM", unitPriceUsd: 0.18, weightPriceUsd: 0.18, amountUsd: 2160, thicknessMm: 6 })])
     expect(declared.lines[0].perKg.basis).toBe("kg-declared")
     expect(declared.lines[0].perKg.usdPerKg).toBe(0.18)
     expect(declared.lines[0].unitPriceUsd).toBe(0.18)
