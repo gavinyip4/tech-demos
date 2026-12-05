@@ -187,7 +187,7 @@ export function buildQuote(input: QuoteInput, competitors: CompetitorPoint[] = [
 
   assumptions.push("装柜片数与限重来自知识库 CN/11，不是估算。托盘费 150/300 元在知识库中仍待确认是售价还是押金。")
   assumptions.push("毛利底线、汇率、各项费用只有在你填写之后才参与计算。系统没有内置售价。")
-  assumptions.push("美元/公斤和美元/㎡一起留着，不互相替换。报价按平方米录入，有厚度时用厚度 × 密度 1500 kg/m³ 折公斤（业务统一值）。没有厚度就标不能折算。海关按片且没写长宽时用知识库标准板 1220×2440 mm（2.9768 ㎡）；写了长和宽就按长×宽。")
+  assumptions.push("美元/公斤和美元/㎡一起留着，不互相替换。纤维水泥板和硅酸钙板按 1.5 g/cm³（1500 kg/m³）算标准重量：美元/公斤 = 美元/㎡ ÷（厚度 mm × 1.5）。没有厚度就标不能折算，不猜尺寸。")
 
   let loading: LoadLookup | null = null
   if (length && width && thickness) {
