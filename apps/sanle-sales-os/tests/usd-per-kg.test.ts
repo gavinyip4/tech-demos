@@ -3,13 +3,27 @@ import { parseSpec } from "../server/domain/account-intel"
 import { DENSITY_KG_PER_M3, toUsdPerKg } from "../server/domain/usd-per-kg"
 
 describe("usd per kg", () => {
-  test("kilogram customs unit uses the declared price and ignores thickness", () => {
-    const row = toUsdPerKg({ unit: "KGM", unitPriceUsd: 0.18, weightPriceUsd: 0.5, thicknessMm: 6, lengthMm: 2440, widthMm: 1220 })
+  test("kilogram customs unit uses matching declared qty and weight prices for m2 side", () => {
+    const row = toUsdPerKg({ unit: "KGM", unitPriceUsd: 0.18, weightPriceUsd: 0.18, thicknessMm: 6, lengthMm: 2440, widthMm: 1220 })
     expect(row.basis).toBe("kg-declared")
     expect(row.usdPerKg).toBe(0.18)
     expect(row.usdPerM2).toBeCloseTo(0.18 * 6 * 1.5, 6)
     expect(row.basisLabel).toBe("海关按公斤申报")
     expect(row.m2BasisLabel).toBe("按知识库折算")
+  })
+
+  test("kilogram rows prefer weight price when both columns exist", () => {
+    const row = toUsdPerKg({
+      unit: "KGM",
+      unitPriceUsd: 10.59,
+      weightPriceUsd: 0.2216,
+      thicknessMm: 12,
+      lengthMm: 2400,
+      widthMm: 1200,
+    })
+    expect(row.basis).toBe("kg-declared")
+    expect(row.usdPerKg).toBeCloseTo(0.2216, 4)
+    expect(row.usdPerM2).toBeCloseTo(0.2216 * 12 * 1.5, 4)
   })
 
   test("missing kilogram quantity price falls back to the declared weight price", () => {

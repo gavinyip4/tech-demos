@@ -3,6 +3,7 @@ import { join } from "node:path"
 import type { Db } from "../db/client"
 import type { AccountStats, Confidence, ContactKind, Light, Tier } from "../db/schema"
 import { parseSpec } from "../domain/account-intel"
+import { normalizeTradeUnit } from "./units"
 import { applyBundle } from "./apply"
 import { csvObjects } from "./names"
 import type { Bundle } from "./types"
@@ -78,7 +79,7 @@ export function readBundle(dir: string): Bundle {
       description: r.description || null,
       hs: r.hs || null,
       qty: optionalNum(r.qty),
-      unit: r.unit || null,
+      unit: normalizeTradeUnit(r.unit),
       weightKg: optionalNum(r.weight_kg),
       amountUsd: optionalNum(r.amount_usd),
       unitPriceUsd: optionalNum(r.unit_price_usd),
