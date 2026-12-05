@@ -48,7 +48,7 @@ export type UsdKgResult = {
   m2Note: string
 }
 
-const KG = new Set(["kg", "kgs", "kilogram", "kilograms", "kgm", "公斤", "千克"])
+const KG = new Set(["kg", "kgs", "kilogram", "kilograms", "kgm", "公斤", "千克", "kilogramme", "kilogrammes"])
 const M2 = new Set(["m2", "m²", "㎡", "sqm", "sq.m", "square", "squaremeter", "squaremeters", "平方米"])
 const SHEET = new Set(["sheet", "sheets", "pc", "pcs", "piece", "pieces", "px", "plate", "plates", "片", "张"])
 
@@ -104,14 +104,19 @@ export function toUsdPerKg(input: UsdKgInput): UsdKgResult {
   const thickness = positive(input.thicknessMm)
 
   if (kind === "kg") {
-    const declared = price ?? weightPrice
+    const declared = weightPrice ?? price
     if (declared == null) {
       return row(input, null, {
         note: "数量单位是公斤，但没有申报单价",
         m2Note: "数量单位是公斤，但没有申报单价，不能折成美元/㎡",
       })
     }
-    const kgNote = price != null ? "数量单位已是公斤，直接用申报的数量单价，不乘密度" : "数量单位已是公斤，数量单价空着，改用申报的重量单价"
+    let kgNote = "数量单位已是公斤，美元/公斤用申报的重量单价"
+    if (weightPrice == null && price != null) {
+      kgNote = "数量单位已是公斤，没有重量单价时用申报的数量单价"
+    } else if (weightPrice != null && price != null && Math.abs(price - weightPrice) / weightPrice > 0.05) {
+      kgNote = "数量单位虽是公斤，但数量≠净重时数量单价不是美元/公斤；采用重量单价"
+    }
     if (thickness == null) {
       return row(input, declared, {
         usdPerKg: declared,

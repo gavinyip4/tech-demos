@@ -39,8 +39,19 @@ export function normalizeShipment(row: Shipment): Shipment {
   }
 }
 
+function normalizeSpecText(description: string): string {
+  return description
+    .replace(/,/g, " ")
+    .replace(/Ã—|Ã\x97|×/gi, "x")
+    .replace(/\*/g, "x")
+}
+
+/** 100–299 多半是厘米（122→1220）；1–3.6 小数多半是米。 */
 function boardSide(n: number): number | null {
-  if (n >= 600 && n <= 3660) return n
+  if (!Number.isFinite(n) || n <= 0) return null
+  if (n >= 600 && n <= 3660) return Math.round(n)
+  if (n >= 100 && n < 600) return Math.round(n * 10)
+  if (n >= 1 && n <= 3.6) return Math.round(n * 1000)
   return null
 }
 
@@ -49,32 +60,53 @@ function thicknessOf(n: number): number | null {
   return null
 }
 
-/** 品名里的厚×宽×长。缺一边就不补。已写「6mm … 1220×2440」的也认。 */
+function sizePair(a: number, b: number): { lengthMm: number; widthMm: number } | null {
+  const mmA = boardSide(a)
+  const mmB = boardSide(b)
+  if (mmA == null || mmB == null) return null
+  return { lengthMm: Math.max(mmA, mmB), widthMm: Math.min(mmA, mmB) }
+}
+
+/** 品名里的厚×宽×长。缺一边就不补。秘鲁/加纳常见 122X244X8MM、2.44x1.22x3.5、1220*2440*12MM。 */
 export function parseSpec(description: string): { thicknessMm: number | null; lengthMm: number | null; widthMm: number | null } {
-  const text = description.replace(/,/g, " ")
-  const triple = text.match(/(\d+(?:\.\d+)?)\s*(?:mm)?\s*[x×*]\s*(?:宽|长)?\s*(\d{3,4})\s*(?:mm)?\s*[x×*]\s*(?:宽|长)?\s*(\d{3,4})\s*(?:mm)?/i)
-  if (triple) {
-    const thicknessMm = thicknessOf(Number(triple[1]))
-    const a = boardSide(Number(triple[2]))
-    const b = boardSide(Number(triple[3]))
-    if (thicknessMm != null && a != null && b != null) {
-      return { thicknessMm, lengthMm: Math.max(a, b), widthMm: Math.min(a, b) }
-    }
+  const text = normalizeSpecText(description)
+
+  const cn = text.match(/厚\s*(\d+(?:\.\d+)?)\s*mm?\s*x\s*宽\s*(\d+(?:\.\d+)?)\s*mm?\s*x\s*长\s*(\d+(?:\.\d+)?)\s*mm?/i)
+  if (cn) {
+    const t = thicknessOf(Number(cn[1]))
+    const pair = sizePair(Number(cn[3]), Number(cn[2]))
+    if (t != null && pair) return { thicknessMm: t, ...pair }
   }
+
+  const thickFirst = text.match(/(\d+(?:\.\d+)?)\s*mm\s*x\s*(\d+(?:\.\d+)?)\s*mm?\s*x\s*(\d+(?:\.\d+)?)\s*mm\b/i)
+  if (thickFirst) {
+    const t = thicknessOf(Number(thickFirst[1]))
+    const pair = sizePair(Number(thickFirst[3]), Number(thickFirst[2]))
+    if (t != null && pair) return { thicknessMm: t, ...pair }
+  }
+
+  const lwt = text.match(/(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*mm\b/i)
+  if (lwt) {
+    const t = thicknessOf(Number(lwt[3]))
+    const pair = sizePair(Number(lwt[1]), Number(lwt[2]))
+    if (t != null && pair) return { thicknessMm: t, ...pair }
+  }
+
+  const triple = text.match(/(\d+(?:\.\d+)?)\s*(?:mm)?\s*x\s*(?:宽|长)?\s*(\d{3,4})\s*(?:mm)?\s*x\s*(?:宽|长)?\s*(\d{3,4})\s*(?:mm)?/i)
+  if (triple) {
+    const t = thicknessOf(Number(triple[1]))
+    const pair = sizePair(Number(triple[2]), Number(triple[3]))
+    if (t != null && pair) return { thicknessMm: t, ...pair }
+  }
+
   const thick = text.match(/(\d+(?:\.\d+)?)\s*mm\b/i)
   const thicknessMm = thick ? thicknessOf(Number(thick[1])) : null
-  const size = text.match(/(\d{3,4})\s*[x×*]\s*(\d{3,4})/i)
-  let lengthMm: number | null = null
-  let widthMm: number | null = null
+  const size = text.match(/(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)(?:\s*mm\b)?/i)
   if (size) {
-    const a = boardSide(Number(size[1]))
-    const b = boardSide(Number(size[2]))
-    if (a != null && b != null) {
-      lengthMm = Math.max(a, b)
-      widthMm = Math.min(a, b)
-    }
+    const pair = sizePair(Number(size[1]), Number(size[2]))
+    if (pair) return { thicknessMm, ...pair }
   }
-  return { thicknessMm, lengthMm, widthMm }
+  return { thicknessMm, lengthMm: null, widthMm: null }
 }
 
 export function isChina(origin: string | null | undefined): boolean {

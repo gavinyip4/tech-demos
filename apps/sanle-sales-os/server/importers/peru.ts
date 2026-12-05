@@ -7,6 +7,7 @@ import { accounts } from "../db/schema"
 import { baseResearch, nameInText, saveResearch } from "../research-store"
 import type { AccountStats, Confidence, Light, Tier } from "../db/schema"
 import { parseSpec } from "../domain/account-intel"
+import { normalizeTradeUnit } from "./units"
 import { applyBundle } from "./apply"
 import { loadSheet } from "./excel"
 import { digits, namesMatch, normName, parseCsv } from "./names"
@@ -287,7 +288,7 @@ export async function buildPeruBundle(dir: string): Promise<Bundle> {
         description: (row["产品描述"] || "").slice(0, 400),
         hs: row["HS编码"] || null,
         qty: num(row["数量"]),
-        unit: row["数量单位"] || null,
+        unit: normalizeTradeUnit(row["数量单位"]),
         qtyM2: num(row["统一数量M2"]),
         weightKg: num(row["重量KG"]),
         amountUsd: num(row["金额USD"]),

@@ -16,7 +16,15 @@ type PriceRow = {
   thicknessMm: number | null
   lengthMm: number | null
   widthMm: number | null
-  perKg: { usdPerKg: number | null; basisLabel: string; originalUnit: string | null; originalPrice: number | null; note: string }
+  perKg: {
+    usdPerKg: number | null
+    usdPerM2: number | null
+    basisLabel: string
+    m2BasisLabel: string
+    originalUnit: string | null
+    originalPrice: number | null
+    note: string
+  }
 }
 type Overview = { market: { nameZh: string; nameEn: string } | null; accounts: number; tiers: Record<string, number>; ports: { name: string; usd: number }[]; origins: { name: string; usd: number }[]; years: { year: string; usd: number }[]; prices: PriceRow[] }
 
@@ -64,6 +72,7 @@ export function MarketPage() {
                   <th className="py-2 pr-3 font-medium">日期</th>
                   <th className="py-2 pr-3 font-medium">规格</th>
                   <th className="py-2 pr-3 font-medium">原单价</th>
+                  <th className="py-2 pr-3 font-medium">美元/㎡</th>
                   <th className="py-2 pr-3 font-medium">美元/公斤</th>
                   <th className="py-2 font-medium">口径</th>
                 </tr>
@@ -74,8 +83,9 @@ export function MarketPage() {
                     <td className="py-2 pr-3">{row.date ?? "无日期"}</td>
                     <td className="py-2 pr-3">{row.thicknessMm ? `${row.thicknessMm} mm` : "厚度空"}{row.lengthMm && row.widthMm ? ` · ${row.lengthMm}×${row.widthMm}` : ""}</td>
                     <td className="py-2 pr-3">{row.perKg.originalPrice?.toFixed(2)} 美元/{row.perKg.originalUnit || "单位空"}</td>
+                    <td className="py-2 pr-3">{row.perKg.usdPerM2 != null ? row.perKg.usdPerM2.toFixed(2) : "—"}</td>
                     <td className="py-2 pr-3">{row.perKg.usdPerKg != null ? row.perKg.usdPerKg.toFixed(4) : "—"}</td>
-                    <td className="py-2">{row.perKg.basisLabel}</td>
+                    <td className="py-2 text-xs text-muted-foreground">{row.perKg.m2BasisLabel} · {row.perKg.basisLabel}</td>
                   </tr>
                 ))}
               </tbody>

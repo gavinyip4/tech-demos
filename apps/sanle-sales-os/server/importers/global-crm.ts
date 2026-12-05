@@ -4,6 +4,7 @@ import { HttpError } from "../actions"
 import type { Db } from "../db/client"
 import { accounts, settings, type AccountStats, type Light, type Stage, type Tier } from "../db/schema"
 import { parseSpec } from "../domain/account-intel"
+import { normalizeTradeUnit } from "./units"
 import { applyBundle } from "./apply"
 import { digits, namesMatch, normName } from "./names"
 import type { AccountIn, Bundle, IssueIn, MarketIn, PointIn, TradeIn } from "./types"
@@ -203,7 +204,7 @@ function toBundle(market: MarketIn, rows: Row[], tradeRows: Row[], extraIssues: 
       description,
       hs: row["HS编码"] || null,
       qty: num(row["数量"]),
-      unit: row["数量单位"] || null,
+      unit: normalizeTradeUnit(row["数量单位"]),
       qtyM2: null,
       weightKg,
       amountUsd,
