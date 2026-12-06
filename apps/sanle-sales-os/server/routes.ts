@@ -15,6 +15,7 @@ import {
   auditsFor,
   completeTask,
   copyTask,
+  createReplyDeal,
   enroll,
   HttpError,
   markSent,
@@ -23,6 +24,7 @@ import {
   previewQuote,
   saveDeal,
   saveOrder,
+  rewriteTask,
   saveQuote,
   stopEnrollment,
 } from "./actions"
@@ -234,6 +236,19 @@ export function createApp(db: Db) {
     return c.json(stopEnrollment(db, c.req.param("id"), input.type))
   })
   app.post("/api/tasks/:id/done", (c) => c.json(completeTask(db, c.req.param("id"))))
+  app.post("/api/tasks/:id/rewrite", async (c) => {
+    const input = await body(c, z.object({ instruction: z.string() }))
+    return c.json(rewriteTask(db, c.req.param("id"), input.instruction))
+  })
+  app.post("/api/tasks/:id/inquiry-deal", async (c) => {
+    const input = await body(c, z.object({
+      spec: z.string(),
+      quantity: z.string(),
+      use: z.string(),
+      port: z.string(),
+    }))
+    return c.json(createReplyDeal(db, c.req.param("id"), input))
+  })
   app.get("/api/inbox", (c) => c.json(listInbox(db, effectiveOrigin(c.req.query("origin")))))
   app.get("/api/inbox/status", (c) => c.json(connectorStatus()))
   app.post("/api/inbox/paste", async (c) => {
