@@ -4,6 +4,7 @@ import { buildHooks, chinaPrices, emailHook, normalizeShipment, researchBrief, t
 import { toUsdPerKg } from "./domain/usd-per-kg"
 import { competitorShift } from "./domain/research"
 import { suggestChannel } from "./domain/cadence"
+import { replyDealMarker } from "./domain/reply-deal"
 import { hasErrors, lintOutreach } from "./domain/outreach-lint"
 import { todayStr } from "./domain/dates"
 import { priorityOf } from "./domain/priority"
@@ -215,7 +216,7 @@ function asShipment(row: {
 }
 
 export function todayQueue(db: Db, origin: Origin) {
-  const { acc, taskRows, points, trades } = readModel(db, origin)
+  const { acc, taskRows, points, trades, dealRows } = readModel(db, origin)
   const byId = new Map(acc.map((a) => [a.id, a]))
   const today = todayStr()
   const items = taskRows
@@ -245,6 +246,7 @@ export function todayQueue(db: Db, origin: Origin) {
         hookEvidence: hook?.evidence ?? null,
         priceClear: hasErrors(lint) === 0,
         noReply,
+        inquiryDealId: t.type === "reply" ? dealRows.find((deal) => deal.accountId === t.accountId && deal.note.includes(replyDealMarker(t.id)))?.id ?? null : null,
       }
     })
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate))

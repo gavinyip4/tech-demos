@@ -30,6 +30,7 @@ type Task = {
   hookEvidence: string | null
   priceClear: boolean
   noReply: boolean
+  inquiryDealId: string | null
 }
 
 type Today = { today: string; counts: Record<string, number>; items: Task[] }
@@ -96,14 +97,32 @@ export function TodayPage() {
   )
 }
 
+function InstructionBox(props: { value: string; onChange: (value: string) => void; onSubmit: () => void; pending: boolean }) {
+  return (
+    <div className="rounded-lg border p-3">
+      <label className="block text-xs text-muted-foreground">按指令改这一封
+        <textarea
+          className="mt-1 min-h-20 w-full rounded-lg border bg-background p-2 text-base leading-6 sm:text-sm"
+          value={props.value}
+          onChange={(e) => props.onChange(e.target.value)}
+          placeholder="写你要改的一点。空着不能提交。例如：先问墙板还是地板，不要写价格。"
+        />
+      </label>
+      <Button className="mt-2" type="button" disabled={!props.value.trim() || props.pending} onClick={props.onSubmit}>按指令改这一封</Button>
+      <p className="mt-2 text-xs text-muted-foreground">只替换上面的正文。不会自动发送。没有模型密钥时，指令记在草稿里，不改写句子，也不写入价格、FOB 或交期。</p>
+    </div>
+  )
+}
+
 function TaskPane({ task, onChanged }: { task: Task; onChanged: () => void }) {
   const [subject, setSubject] = useState(task.subject ?? "")
   const [body, setBody] = useState(task.body ?? "")
   const [checklist, setChecklist] = useState(task.checklist ?? {})
   const [note, setNote] = useState("")
+  const [instruction, setInstruction] = useState("")
   const [mailto, setMailto] = useState<string | null>(null)
   const [blockers, setBlockers] = useState<string[]>([])
-  return <PaneInner task={task} subject={subject} body={body} checklist={checklist} setSubject={setSubject} setBody={setBody} setChecklist={setChecklist} note={note} setNote={setNote} mailto={mailto} setMailto={setMailto} blockers={blockers} setBlockers={setBlockers} onChanged={onChanged} />
+  return <PaneInner task={task} subject={subject} body={body} checklist={checklist} setSubject={setSubject} setBody={setBody} setChecklist={setChecklist} note={note} setNote={setNote} instruction={instruction} setInstruction={setInstruction} mailto={mailto} setMailto={setMailto} blockers={blockers} setBlockers={setBlockers} onChanged={onChanged} />
 }
 
 function PaneInner(props: {
@@ -116,6 +135,8 @@ function PaneInner(props: {
   setChecklist: (c: Record<string, boolean>) => void
   note: string
   setNote: (s: string) => void
+  instruction: string
+  setInstruction: (s: string) => void
   mailto: string | null
   setMailto: (s: string | null) => void
   blockers: string[]
@@ -123,6 +144,12 @@ function PaneInner(props: {
   onChanged: () => void
 }) {
   const { task } = props
+  const [spec, setSpec] = useState("")
+  const [quantity, setQuantity] = useState("")
+  const [purpose, setPurpose] = useState("")
+  const [port, setPort] = useState("")
+  const [dealId, setDealId] = useState<string | null>(task.inquiryDealId ?? null)
+  const requirementsReady = Boolean(spec.trim() && quantity.trim() && purpose.trim() && port.trim())
   const save = useMutation({
     mutationFn: () => api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify({ subject: props.subject, body: props.body, checklist: props.checklist }) }),
     onSuccess: () => { props.setNote("已保存"); props.onChanged() },
@@ -152,6 +179,31 @@ function PaneInner(props: {
       }
     },
   })
+  const rewrite = useMutation({
+    mutationFn: () => api<{ subject: string | null; body: string | null; notice: string }>(`/api/tasks/${task.id}/rewrite`, {
+      method: "POST",
+      body: JSON.stringify({ instruction: props.instruction }),
+    }),
+    onSuccess: (data) => {
+      props.setSubject(data.subject ?? "")
+      props.setBody(data.body ?? "")
+      props.setNote(data.notice)
+      props.onChanged()
+    },
+    onError: (err) => props.setNote(err instanceof ApiError ? err.message : "没有改成"),
+  })
+  const makeDeal = useMutation({
+    mutationFn: () => api<{ deal: { id: string }; created: boolean }>(`/api/tasks/${task.id}/inquiry-deal`, {
+      method: "POST",
+      body: JSON.stringify({ spec, quantity, use: purpose, port }),
+    }),
+    onSuccess: (data) => {
+      setDealId(data.deal.id)
+      props.setNote(data.created ? "已建成一张询盘确认商机。回复仍留在今日。" : "这张待回复已经有一张询盘确认商机。")
+      props.onChanged()
+    },
+    onError: (err) => props.setNote(err instanceof ApiError ? err.message : "没有建成"),
+  })
 
   return (
     <section className="rounded-xl border bg-card p-4">
@@ -165,6 +217,9 @@ function PaneInner(props: {
         <div className="mt-4 space-y-3">
           {task.channel === "email" && <input className="h-8 w-full rounded-lg border px-2 text-sm" value={props.subject} onChange={(e) => props.setSubject(e.target.value)} />}
           <textarea className="max-h-[55vh] min-h-56 w-full overflow-y-auto rounded-lg border p-3 text-base leading-6 sm:text-sm" value={props.body} onChange={(e) => props.setBody(e.target.value)} />
+          {task.label === "S1" && (
+            <InstructionBox value={props.instruction} onChange={props.setInstruction} pending={rewrite.isPending} onSubmit={() => rewrite.mutate()} />
+          )}
           <div className="rounded-lg bg-muted p-3 text-sm">
             <div className="font-medium">发出前检查清单</div>
             <ul className="mt-2 space-y-1">
@@ -190,8 +245,32 @@ function PaneInner(props: {
             </ul>
           )}
         </div>
+      ) : task.type === "reply" ? (
+        <div className="mt-4 space-y-3">
+          <p className="text-sm text-muted-foreground">客户已回复。先回规格、数量、用途和港口，先不要报价。四项写齐后点一次，才会在商机看板出现「询盘确认」。登记回复本身不会建商机。</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="text-xs text-muted-foreground">规格
+              <input className="mt-1 h-8 w-full rounded-lg border px-2 text-sm" value={spec} onChange={(e) => setSpec(e.target.value)} />
+            </label>
+            <label className="text-xs text-muted-foreground">数量
+              <input className="mt-1 h-8 w-full rounded-lg border px-2 text-sm" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+            </label>
+            <label className="text-xs text-muted-foreground">用途
+              <input className="mt-1 h-8 w-full rounded-lg border px-2 text-sm" value={purpose} onChange={(e) => setPurpose(e.target.value)} />
+            </label>
+            <label className="text-xs text-muted-foreground">港口
+              <input className="mt-1 h-8 w-full rounded-lg border px-2 text-sm" value={port} onChange={(e) => setPort(e.target.value)} />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" disabled={!requirementsReady || !!dealId || makeDeal.isPending} onClick={() => makeDeal.mutate()}>{dealId ? "已建成商机" : "建成商机"}</Button>
+            {dealId && <Link className="text-sm text-primary underline" to="/pipeline">去商机看板</Link>}
+          </div>
+          <textarea className="max-h-[55vh] min-h-40 w-full overflow-y-auto rounded-lg border p-3 text-base leading-6 sm:text-sm" value={props.body} onChange={(e) => props.setBody(e.target.value)} placeholder="回信正文。按指令改这一封会替换这里。" />
+          <InstructionBox value={props.instruction} onChange={props.setInstruction} pending={rewrite.isPending} onSubmit={() => rewrite.mutate()} />
+        </div>
       ) : (
-        <p className="mt-4 text-sm text-muted-foreground">{task.type === "reply" ? "客户已回复。先回规格、数量、用途和港口，先不要报价。" : task.type === "channel_check" ? task.body : "还没有可用联系人。补上之后再生成开发信。"}</p>
+        <p className="mt-4 text-sm text-muted-foreground">{task.type === "channel_check" ? task.body : "还没有可用联系人。补上之后再生成开发信。"}</p>
       )}
       {props.blockers.length > 0 && (
         <ul className="mt-3 space-y-1 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">

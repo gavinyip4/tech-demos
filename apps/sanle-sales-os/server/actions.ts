@@ -10,6 +10,8 @@ import { buildQuote, type QuoteInput } from "./domain/quote"
 import { errorCount, validateOrder, type OrderDraft } from "./domain/order-validation"
 import { buildMailto } from "./domain/mailto"
 import { defaultSignature } from "./domain/signature"
+import { orderRequirements, replyDealMarker } from "./domain/reply-deal"
+import { assertInstruction, localRewrite } from "./domain/rewrite"
 import { draftCopy } from "./domain/templates"
 import {
   accounts,
@@ -483,6 +485,61 @@ export function stopEnrollment(db: Db, taskId: string, type: "reply" | "unsubscr
   db.insert(interactions).values({ accountId: account.id, type, direction: type === "reply" ? "in" : "internal", summary: result.next.stopReason ?? type, actor: "Gavin" }).run()
   audit(db, { entityType: "enrollment", entityId: enrollment.id, action: type, after: { status: result.next.status } })
   return { enrollment: result.next, task: created }
+}
+
+/** One open draft at a time. No model key: keep the letter and attach the instruction as a visible note. */
+export function rewriteTask(db: Db, id: string, instruction: string) {
+  const task = taskOrThrow(db, id)
+  const firstMail = task.type === "outreach" && (task.label === "S1" || task.stepNo === 1)
+  if (task.type !== "reply" && !firstMail) throw new HttpError("只有首封开发信和待回复可以按指令改，一次只改打开的这一封")
+  let text = ""
+  try {
+    text = assertInstruction(instruction)
+  } catch (err) {
+    throw new HttpError(err instanceof Error ? err.message : "指令不能为空", 400)
+  }
+  const signature = String(setting(db, "signature", ""))
+  const draft = localRewrite({
+    subject: task.subject ?? "",
+    body: task.body ?? "",
+    instruction: text,
+    signature,
+    fillEmpty: task.type === "reply",
+  })
+  const saved = patchTask(db, id, { subject: draft.subject, body: draft.body })
+  return { task: saved, subject: saved.subject, body: saved.body, mode: draft.mode, notice: draft.notice, droppedCommercial: draft.droppedCommercial }
+}
+
+/** Reply stays on 今日. A deal appears only after this click, and only once per reply task. */
+export function createReplyDeal(db: Db, taskId: string, input: { spec?: string; quantity?: string; use?: string; port?: string }) {
+  const task = taskOrThrow(db, taskId)
+  if (task.type !== "reply") throw new HttpError("只有待回复可以建成商机")
+  if (task.status === "cancelled") throw new HttpError("这步已经结束，不能建成商机")
+  const fields = orderRequirements(input)
+  if (!fields.ok) throw new HttpError(`请先写上${fields.missing.join("、")}`, 400)
+  const account = accountOrThrow(db, task.accountId)
+  const marker = replyDealMarker(taskId)
+  const existing = db.select().from(deals).all().find((row) => row.accountId === account.id && row.note.includes(marker))
+  if (existing) return { deal: existing, created: false }
+  const deal = saveDeal(db, {
+    accountId: account.id,
+    title: `询盘确认 · ${account.name}`.slice(0, 80),
+    stage: "询盘确认",
+    spec: fields.spec,
+    destPort: fields.port,
+    fobConfirmed: false,
+    note: [`数量：${fields.quantity}`, `用途：${fields.use}`, marker].join("\n"),
+  })
+  if (!deal) throw new HttpError("商机没有写成", 500)
+  db.insert(interactions).values({
+    accountId: account.id,
+    dealId: deal.id,
+    type: "deal_create",
+    direction: "internal",
+    summary: `待回复建成商机「询盘确认」。规格 ${fields.spec}；数量 ${fields.quantity}；用途 ${fields.use}；港口 ${fields.port}。`,
+    actor: "Gavin",
+  }).run()
+  return { deal, created: true }
 }
 
 export function completeTask(db: Db, id: string) {
